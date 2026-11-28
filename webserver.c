@@ -3,7 +3,7 @@
 #include "webserver.h"
 #include "app_state.h"
 #include "logger.h"
-#include "bgnet.h"
+#include "bgnetio.h"
 #include "nmea0183.h"
 
 #include <stdio.h>
@@ -269,8 +269,8 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
     cJSON *cog       = cJSON_GetObjectItem(root, "cog");       // course over ground [degree] (0-359)
     cJSON *sog       = cJSON_GetObjectItem(root, "sog");       // speed over ground [m/s]
     cJSON *xte       = cJSON_GetObjectItem(root, "xte");       // Cross Track Error [NM]
-    cJSON *wpidfrom  = cJSON_GetObjectItem(root, "wpidfrom");  // WP ID [text]
-    cJSON *wpidto    = cJSON_GetObjectItem(root, "wpidto");    // WP ID [text]
+    cJSON *wpoid     = cJSON_GetObjectItem(root, "wpoid");     // WP ID [text]
+    cJSON *wpdid     = cJSON_GetObjectItem(root, "wpdid");     // WP ID [text]
     cJSON *wpb       = cJSON_GetObjectItem(root, "wpb");       // WP Bearing [DegM]
     cJSON *wpd       = cJSON_GetObjectItem(root, "wpd");       // WP Distance [NM]
     // boat measured parameters
@@ -402,38 +402,38 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
         }
         pthread_mutex_unlock(&g_data_mutex);
     }
-    // curl --data "{\"wpidfrom\":\"WP01\"}" http://localhost:8080/api/update
-    if (wpidfrom) {
+    // curl --data "{\"wpoid\":\"WP01\"}" http://localhost:8080/api/update
+    if (wpoid) {
         pthread_mutex_lock(&g_data_mutex); 
-        bgnet_safecopy(g_n2kdata.pos.wpid_from.value.cString, wpidfrom->valuestring);
-        g_n2kdata.pos.wpid_from.source = BGN_SOURCE_API;
-        CounterUp(&g_n2kdata.pos.wpid_from.Counter, t);
-        switch (pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.source) {
+        bgnet_safecopy(g_n2kdata.pos.wpoid.value.cString, wpoid->valuestring);
+        g_n2kdata.pos.wpoid.source = BGN_SOURCE_API;
+        CounterUp(&g_n2kdata.pos.wpoid.Counter, t);
+        switch (pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.source) {
             case BGN_SOURCE_BGNET:
             case BGN_SOURCE_NMEA:
                 break;
             default:
-                bgnet_safecopy(pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.value.cString, wpidfrom->valuestring);
-                pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.source = BGN_SOURCE_API;
-                CounterUp(&pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.Counter, t);
+                bgnet_safecopy(pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.value.cString, wpoid->valuestring);
+                pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.source = BGN_SOURCE_API;
+                CounterUp(&pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.Counter, t);
                 break;
         }
         pthread_mutex_unlock(&g_data_mutex);
     }
-    // curl --data "{\"wpidto\":\"WP02\"}" http://localhost:8080/api/update
-    if (wpidto) {
+    // curl --data "{\"wpdid\":\"WP02\"}" http://localhost:8080/api/update
+    if (wpdid) {
         pthread_mutex_lock(&g_data_mutex); 
-        bgnet_safecopy(g_n2kdata.pos.wpid_to.value.cString, wpidto->valuestring);
-        g_n2kdata.pos.wpid_to.source = BGN_SOURCE_API;
-        CounterUp(&g_n2kdata.pos.wpid_to.Counter, t);
-        switch (pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.source) {
+        bgnet_safecopy(g_n2kdata.pos.wpdid.value.cString, wpdid->valuestring);
+        g_n2kdata.pos.wpdid.source = BGN_SOURCE_API;
+        CounterUp(&g_n2kdata.pos.wpdid.Counter, t);
+        switch (pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.source) {
             case BGN_SOURCE_BGNET:
             case BGN_SOURCE_NMEA:
                 break;
             default:
-                bgnet_safecopy(pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.value.cString, wpidto->valuestring);
-                pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.source = BGN_SOURCE_API;
-                CounterUp(&pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.Counter, t);
+                bgnet_safecopy(pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.value.cString, wpdid->valuestring);
+                pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.source = BGN_SOURCE_API;
+                CounterUp(&pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.Counter, t);
                 break;
         }
         pthread_mutex_unlock(&g_data_mutex);
@@ -458,7 +458,7 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
     }
     // curl --data "{\"wpd\":6.54}" http://localhost:8080/api/update
     if (wpd) {
-        pthread_mutex_lock(&g_data_mutex); 
+        pthread_mutex_lock(&g_data_mutex);
         g_n2kdata.pos.wpd.value.dValue = wpd->valuedouble;
         g_n2kdata.pos.wpd.source = BGN_SOURCE_API;
         CounterUp(&g_n2kdata.pos.wpd.Counter, t);
@@ -988,7 +988,7 @@ static char* html_interface_row(char *Buffer, BGNET_CTRL *pCtrl) {
                                             pCtrl->pCfg->nmea0183.databits,
                                             pCtrl->pCfg->nmea0183.stopbits,
                                             pCtrl->pCfg->nmea0183.port1.enable,
-                                            bgnet_nmea_sentences(cWork, pCtrl->pCfg->nmea0183.port1.enable)
+                                            bgnet_nmea0183_sentences(cWork, pCtrl->pCfg->nmea0183.port1.enable)
                                         );
 
         strcat(Buffer, cLine);
@@ -1002,7 +1002,7 @@ static char* html_interface_row(char *Buffer, BGNET_CTRL *pCtrl) {
                                             pCtrl->pCfg->nmea0183.databits,
                                             pCtrl->pCfg->nmea0183.stopbits,
                                             pCtrl->pCfg->nmea0183.port2.enable,
-                                            bgnet_nmea_sentences(cWork, pCtrl->pCfg->nmea0183.port2.enable)
+                                            bgnet_nmea0183_sentences(cWork, pCtrl->pCfg->nmea0183.port2.enable)
                                         );
 
         strcat(Buffer, cLine);
@@ -1117,7 +1117,7 @@ static char* html_ACP_row(char *Buffer, BGNET_CTRL *pCtrl) {
     strftime(asciibuffer, sizeof(asciibuffer), BGNET_TIME_FMT, ptmInfo);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "ACP: System Time", "Timestamp (set every scan)", pCtrl->BGNET.SERVICE.SystemTime.Counter.iCounter, t-pCtrl->BGNET.SERVICE.SystemTime.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.SERVICE.SystemTime.source), asciibuffer);
     strcat(Buffer, cLine);
-    ptmInfo = localtime (&pCtrl->BGNET.SERVICE.NetworkTime.value.tTime); //
+    ptmInfo = localtime (&pCtrl->BGNET.SERVICE.NetworkTime.value.tTime);
     strftime(asciibuffer, sizeof(asciibuffer), BGNET_TIME_FMT, ptmInfo);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "ACP: Network Time", "Timestamp (received via NMEA 2000, API or SignalK)", pCtrl->BGNET.SERVICE.NetworkTime.Counter.iCounter, t-pCtrl->BGNET.SERVICE.NetworkTime.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.SERVICE.NetworkTime.source), asciibuffer);
     strcat(Buffer, cLine);
@@ -1273,9 +1273,9 @@ static char* html_ACP_row(char *Buffer, BGNET_CTRL *pCtrl) {
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSF, "PILOT/NMEA/RMB/XTE", "Cross Track Error, XTE< =Port(negative), XTE> =Starboard (positive) [NM]", pCtrl->BGNET.PILOT.NMEA.RMB.XTE.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.XTE.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.XTE.source), pCtrl->BGNET.PILOT.NMEA.RMB.XTE.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "PILOT/NMEA/RMB/WPID_FROM", "Origin WayPoint (text, max 11/NMEA or 4/BGNET characters)", pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.source), pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.value.cString);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "PILOT/NMEA/RMB/WPOID", "Origin WayPoint ID (text, max 11/NMEA or 4/BGNET characters)", pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.source), pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.value.cString);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "PILOT/NMEA/RMB/WPID_TO", "Destination WayPoint (text, max 11/NMEA or 4/BGNET characters)", pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.source), pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.value.cString);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "PILOT/NMEA/RMB/WPID_TO", "Destination WayPoint ID (text, max 11/NMEA or 4/BGNET characters)", pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.source), pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.value.cString);
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSF, "PILOT/NMEA/RMB/WPD", "WayPoint Distance [NM]", pCtrl->BGNET.PILOT.NMEA.RMB.WPD.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.WPD.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.WPD.source), pCtrl->BGNET.PILOT.NMEA.RMB.WPD.value.dValue);
     strcat(Buffer, cLine);
@@ -1343,7 +1343,7 @@ static char* html_NMEA_top(char *Buffer) {
     const char *cNMEATop =
         "<h3>SignalK/NMEA variables</h3>"
         "<table>\r\n"
-        "<tr><th rowspan='2'>Parameter</th><th rowspan='2'>Nomenclature</th><th rowspan='2'>Receiving NMEA 2000<br>PGN</th><th rowspan='2'>Retransmit NMEA 0183<br>Sentence</th><th colspan='4'>Display</th></tr>\r\n"
+        "<tr><th rowspan='2'>Parameter</th><th rowspan='2'>Nomenclature</th><th rowspan='2'>From NMEA 2000<br>PGN</th><th rowspan='2'>NMEA 0183 to PILOT<br>Sentence</th><th colspan='4'>Display</th></tr>\r\n"
         "<tr><th>Count</th><th>Sec</th><th>Source</th><th>Value</th></tr>\r\n";
     strcpy(Buffer, cNMEATop);
     return(Buffer);
@@ -1361,36 +1361,55 @@ static char* html_NMEA_row(char *Buffer) {
     strcpy(Buffer, "");
     time(&t);
 
-    snprintf(cLine, sizeof(cLine), cNMEARowD6, "LATITUDE", "DD.MMMMMM North(+) or South(-) of the equator, usually from GPS [-90/+90 Deg]", "-", "-", g_n2kdata.pos.lat.Counter.iCounter, (t - g_n2kdata.pos.lat.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.lat.source), g_n2kdata.pos.lat.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD6, "LONGITUDE", "DDD.MMMMMM East(+) or West(-) of the prime meridian, usually from GPS [-180/+180 Deg]", "-", "-", g_n2kdata.pos.lon.Counter.iCounter, (t - g_n2kdata.pos.lon.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.lon.source), g_n2kdata.pos.lon.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "ALTITUDE", "Distance above 'Mean Sea Level', usually from GPS [M] (for surface ships normally ignored)", "-", "-", g_n2kdata.pos.alt.Counter.iCounter, (t - g_n2kdata.pos.alt.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.alt.source), g_n2kdata.pos.alt.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "COG", "Course Over Ground, usually from GPS [0-359 DegT]", "-", "-", g_n2kdata.pos.cog.Counter.iCounter, (t - g_n2kdata.pos.cog.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.cog.source), g_n2kdata.pos.cog.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "SOG", "Speed Over Ground, usually from GPS [KT]", "-", "VTG", g_n2kdata.pos.sog.Counter.iCounter, (t - g_n2kdata.pos.sog.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.sog.source), g_n2kdata.pos.sog.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "XTE", "Cross Track Error (negative= Steer RIGHT, positive= Steer LEFT) [NM]", "-", "APA, APB, RMB, XTE", g_n2kdata.pos.xte.Counter.iCounter, (t - g_n2kdata.pos.xte.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.xte.source), g_n2kdata.pos.xte.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowS,  "WPID_FROM", "Waypoint ID (Origin) [max 11 characters]", "-", "-", g_n2kdata.pos.wpid_from.Counter.iCounter, (t - g_n2kdata.pos.wpid_from.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpid_from.source), g_n2kdata.pos.wpid_from.value.cString);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowS,  "WPID_TO", "Waypoint ID (Destination) [max 11 characters]", "-", "APA, APB, BWC, BWR, RMB", g_n2kdata.pos.wpid_to.Counter.iCounter, (t - g_n2kdata.pos.wpid_to.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpid_to.source), g_n2kdata.pos.wpid_to.value.cString);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "WPB", "Waypoint Bearing (from current position) [DegM]", "-", "APA, APB, BWC, BWR, RMB", g_n2kdata.pos.wpb.Counter.iCounter, (t - g_n2kdata.pos.wpb.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpb.source), g_n2kdata.pos.wpb.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "WPD", "Waypoint Distance (from current position) [NM] ", "-", "BWC, BWR, RMB", g_n2kdata.pos.wpd.Counter.iCounter, (t - g_n2kdata.pos.wpd.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpd.source), g_n2kdata.pos.wpd.value.dValue);
+
+    struct tm *ptmInfo;
+    char asciibuffer[BGNET_TIME_FMT_SIZE];
+    ptmInfo = localtime(&g_n2kdata.boat.time.value.tTime);
+    strftime(asciibuffer, sizeof(asciibuffer), BGNET_TIME_FMT, ptmInfo);
+    snprintf(cLine, sizeof(cLine), cNMEARowS, "NETWORK TIME", "Timestamp", "126992", "-", g_n2kdata.boat.time.Counter.iCounter, (t - g_n2kdata.boat.time.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.time.source), asciibuffer);
     strcat(Buffer, cLine);
 
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "STW", "Speed Through Water, usually from a speed sensor [KT]", "-", "-", g_n2kdata.boat.stw.Counter.iCounter, (t - g_n2kdata.boat.stw.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.stw.source), g_n2kdata.boat.stw.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD6, "LATITUDE", "DD.MMMMMM North or South of the equator [+90/-90 Deg]", "129029, 129025", "-", g_n2kdata.pos.lat.Counter.iCounter, (t - g_n2kdata.pos.lat.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.lat.source), g_n2kdata.pos.lat.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "DEPTH", "Water depth, usually corrected for the sensor depth [M]", "-", "-", g_n2kdata.boat.depth.Counter.iCounter, (t - g_n2kdata.boat.depth.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.depth.source), g_n2kdata.boat.depth.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD6, "LONGITUDE", "DDD.MMMMMM East or West of the prime meridian [+180/-180 Deg]", "129029, 129025", "-", g_n2kdata.pos.lon.Counter.iCounter, (t - g_n2kdata.pos.lon.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.lon.source), g_n2kdata.pos.lon.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "SEATEMP", "Temperature of the seawater at sensor depth [DegC]", "-", "-", g_n2kdata.boat.seatemp.Counter.iCounter, (t - g_n2kdata.boat.seatemp.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.seatemp.source), g_n2kdata.boat.seatemp.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "ALTITUDE", "Distance above 'Mean Sea Level' [M]", "129029", "-", g_n2kdata.pos.alt.Counter.iCounter, (t - g_n2kdata.pos.alt.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.alt.source), g_n2kdata.pos.alt.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "RUDDER", "Rudder position (negative= turn left, positive= turn right) [-0.78/+0.78 radian (45xPI/180)]", "-", "-", g_n2kdata.boat.rudderpos.Counter.iCounter, (t - g_n2kdata.boat.rudderpos.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.rudderpos.source), g_n2kdata.boat.rudderpos.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "COG", "Course Over Ground [0-359 DegT]", "129026", "-", g_n2kdata.pos.cog.Counter.iCounter, (t - g_n2kdata.pos.cog.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.cog.source), g_n2kdata.pos.cog.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "COMPASS", "Compass reading [0-359 DegM]", "-", "-", g_n2kdata.boat.compass.Counter.iCounter, (t - g_n2kdata.boat.compass.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.compass.source), g_n2kdata.boat.compass.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "SOG", "Speed Over Ground [KT]", "129026", "VTG", g_n2kdata.pos.sog.Counter.iCounter, (t - g_n2kdata.pos.sog.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.sog.source), g_n2kdata.pos.sog.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "XTE", "Cross Track Error (+/Steer LEFT, -/Steer RIGHT [NM]", "129283", "APA, APB, RMB, XTE", g_n2kdata.pos.xte.Counter.iCounter, (t - g_n2kdata.pos.xte.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.xte.source), g_n2kdata.pos.xte.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowS,  "WPOID", "Waypoint Origin ID [max 11 characters]", "129284", "-", g_n2kdata.pos.wpoid.Counter.iCounter, (t - g_n2kdata.pos.wpoid.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpoid.source), g_n2kdata.pos.wpoid.value.cString);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowS,  "WPDID", "Waypoint Destination ID [max 11 characters]", "129284", "APA, APB, BWC, BWR, RMB", g_n2kdata.pos.wpdid.Counter.iCounter, (t - g_n2kdata.pos.wpdid.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpdid.source), g_n2kdata.pos.wpdid.value.cString);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "WPB", "Waypoint Bearing (from current position) [DegT]", "129284", "APA, APB, BWC, BWR, RMB", g_n2kdata.pos.wpb.Counter.iCounter, (t - g_n2kdata.pos.wpb.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpb.source), g_n2kdata.pos.wpb.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "WPD", "Waypoint Distance (from current position) [NM] ", "129284", "BWC, BWR, RMB", g_n2kdata.pos.wpd.Counter.iCounter, (t - g_n2kdata.pos.wpd.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpd.source), g_n2kdata.pos.wpd.value.dValue);
+    strcat(Buffer, cLine);
+
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "AWS", "Appearent Wind Speed [KT]", "130306", "-", g_n2kdata.wind.aws.Counter.iCounter, (t - g_n2kdata.wind.aws.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.aws.source), g_n2kdata.wind.aws.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "AWA", "Appearent Wind Angle [Deg]", "130306", "-", g_n2kdata.wind.awa.Counter.iCounter, (t - g_n2kdata.wind.awa.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.awa.source), g_n2kdata.wind.awa.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "TWS", "True Wind Speed [KT]", "130306", "-", g_n2kdata.wind.tws.Counter.iCounter, (t - g_n2kdata.wind.tws.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.tws.source), g_n2kdata.wind.tws.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "TWA", "True Wind Angle [Deg]", "130306", "-", g_n2kdata.wind.twa.Counter.iCounter, (t - g_n2kdata.wind.twa.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.twa.source), g_n2kdata.wind.twa.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "AIRTEMP", "Air Temperature [K]", "130316", "-", g_n2kdata.wind.airtemp.Counter.iCounter, (t - g_n2kdata.wind.airtemp.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.airtemp.source), g_n2kdata.wind.airtemp.value.dValue);
+    strcat(Buffer, cLine);
+
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "STW", "Speed Through Water (speedsensor) [KT]", "128259", "-", g_n2kdata.boat.stw.Counter.iCounter, (t - g_n2kdata.boat.stw.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.stw.source), g_n2kdata.boat.stw.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "DEPTH", "Water depth (corrected for the sensor depth) [M]", "128267", "-", g_n2kdata.boat.depth.Counter.iCounter, (t - g_n2kdata.boat.depth.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.depth.source), g_n2kdata.boat.depth.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "SEATEMP", "Sea Temperature [K]", "130316", "-", g_n2kdata.boat.seatemp.Counter.iCounter, (t - g_n2kdata.boat.seatemp.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.seatemp.source), g_n2kdata.boat.seatemp.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "RUDDER", "Rudder position (-/LEFT turn, +/RIGHT turn) [radian]", "127245", "-", g_n2kdata.boat.rudderpos.Counter.iCounter, (t - g_n2kdata.boat.rudderpos.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.rudderpos.source), g_n2kdata.boat.rudderpos.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "COMPASS", "Compass reading [0-359 DegM]", "127250", "-", g_n2kdata.boat.compass.Counter.iCounter, (t - g_n2kdata.boat.compass.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.compass.source), g_n2kdata.boat.compass.value.dValue);
     strcat(Buffer, cLine);
 
     return(Buffer);
@@ -1736,7 +1755,7 @@ void *webserver_thread(void *arg)
             continue;
         }
 
-        if ((strcmp(method,Xmethod)==0) & (strcmp(path,Xpath)==0)) {
+        if ((strcmp(method,Xmethod) == 0) & (strcmp(path,Xpath) == 0)) {
             // no change, no log
         } else {
             //log_debug("webserver: req=%s, method= %s, path= %s", req, method, path);

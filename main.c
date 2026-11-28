@@ -9,7 +9,7 @@
 #include "logger.h"
 #include "app_state.h"
 #include "fastnet.h"
-#include "bgnet.h"
+#include "bgnetio.h"
 #include "ethernet.h"
 #include "timer.h"
 #include "webserver.h"
@@ -630,20 +630,18 @@ int main(void)
 
     app_state_init();
 
-    // first we need the configuration, otherwise we cannot log errors
+    // first we need the configuration, otherwise we cannot log errors. If we encounter
+    // errors in processing config.json, output is to STDOUT
     Config cfg;
     if (load_config("config.json", &cfg) != 0) {
-        // this is the first and only printf we use in this application; all other
-        // logging is done through the logfile as specified in the configuration
         fprintf(stderr, "Failed to load config.json\n");
         return 1;
     }
     log_init(cfg.logger.str_log_file, cfg.logger.str_log_level);
 
+    // from this point on, we only log errors/warnings/info to logfile (GIT_VER comes from a DEFINE in makefile)
     gethostname(cHostName, sizeof(cHostName));
-    log_info("Starting %s on %s (%d bits)", ApplicationName, cHostName, (sizeof(char*)*__CHAR_BIT__));
-    // we were trying to get the GIT reference info into our executable, but that does not work as intended (yet)
-    //log_info("version %s", GITREF);
+    log_info("Starting %s on %s (%d bits), version %s", ApplicationName, cHostName, (sizeof(char*)*__CHAR_BIT__), GIT_VER);
 
     //allocate space for shared data
     BGNET_CTRL* pBGNET_ctrl;
@@ -662,33 +660,32 @@ int main(void)
     bgnet_initialize_reset(pBGNET_ctrl);
     bgnet_initialize(pBGNET_ctrl);
 
-    // activate all out threads
-    // we allow the threads to be excluded for diagnostic purposes
+    // activate all threads; we allow some threads to be excluded for diagnostic purposes
     pthread_t th_serial, th_ethernet, th_timer, th_web, th_nmea0183, th_nmea2000;
     if (
            (
 #ifdef BGN_ENABLE_FASTNET
-            pthread_create(&th_serial,  NULL, fastnet_thread, pBGNET_ctrl) != 0 ||
+            pthread_create(&th_serial, NULL, fastnet_thread, pBGNET_ctrl) != 0 ||
 #endif
 #ifdef BGN_ENABLE_ETHERNET
-            pthread_create(&th_ethernet,NULL, ethernet_thread, pBGNET_ctrl) != 0 ||
+            pthread_create(&th_ethernet, NULL, ethernet_thread, pBGNET_ctrl) != 0 ||
 #endif
 #ifdef BGN_ENABLE_TIMER
-            pthread_create(&th_timer,  NULL, timer_thread, pBGNET_ctrl) != 0 ||
+            pthread_create(&th_timer, NULL, timer_thread, pBGNET_ctrl) != 0 ||
 #endif
 #ifdef BGN_ENABLE_WEB
-            pthread_create(&th_web,    NULL, webserver_thread, pBGNET_ctrl) != 0 ||
+            pthread_create(&th_web, NULL, webserver_thread, pBGNET_ctrl) != 0 ||
 #endif
 #ifdef BGN_ENABLE_NMEA0183
             pthread_create(&th_nmea0183, NULL, nmea0183_thread, pBGNET_ctrl) != 0 ||
 #endif
 #ifdef BGN_ENABLE_NMEA2000
-            pthread_create(&th_nmea2000,    NULL, nmea2000_thread, pBGNET_ctrl) != 0 ||
+            pthread_create(&th_nmea2000, NULL, nmea2000_thread, pBGNET_ctrl) != 0 ||
 #endif
             (0 != 0)) // this is to prevent compilation errors when you disabled every thread
             ) {
         // not all threads could be started, close the ones that did start and shutdown with error
-        log_error("Failed to create threads");
+        log_error("Failed to create all threads");
         g_running = 0;
         app_state_shutdown();
         log_close();

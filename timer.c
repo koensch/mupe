@@ -5,7 +5,7 @@
 #include "timer.h"
 #include "app_state.h"
 #include "logger.h"
-#include "bgnet.h"
+#include "bgnetio.h"
 #include "nmea0183.h"
 
 void *timer_thread(void *arg)

@@ -33,7 +33,7 @@ typedef struct {
 
     // In our test setup, only PILOT has NMEA input capabilities. It accepts a limited set of sentences
     // We use a bitpattern to select for 1 or or more for each port.
-    // Leave the 'portx' or 'navx' field empty to disable the port
+    // Leave the 'portx' or 'navx' field (in the config.json) empty to disable the port
     #define BGNET_NMEA0183_OFF          0x00
     #define BGNET_NMEA0183_APA          0x01
     #define BGNET_NMEA0183_APB          0x02
@@ -76,7 +76,7 @@ typedef struct {
     } webserver;
 
     struct {
-        char  str_log_file[256];
+        char  str_log_file[128];
         char  str_log_level[16];
     } logger;
 } Config;

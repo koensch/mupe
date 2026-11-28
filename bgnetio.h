@@ -154,8 +154,9 @@
 // the 'payload length' is a unsigned byte that has a maximum of 0xFF (=255). Consequently the payload's maximum is 255 bytes. On average
 // that is about 50 channels maximum.
 // This results in a maximum frame length of header + payload + CR = 261 bytes.
-// Realise that a Rx/Tx buffer can hold multiple frames
-#define BGNET_FRAME_PAYLOAD_MAX         255
+// Realise that a Rx/Tx buffer can hold multiple frames.
+// In practice, payload is never more than 200 bytes; we leave room for 250
+#define BGNET_FRAME_PAYLOAD_MAX         250
 typedef struct {        // for the FRAME header we use a pointer and respect the maximum size to hold the biggest possible frame
     uint8_t TO;         // destination
     uint8_t FROM;       // originator
@@ -544,10 +545,10 @@ union CH {
 #define BGN_FMT_81      0x81        // used by 0xEE, XTE (fixed divisor 100x, signed, +/-, range 0-9.99)
 #define BGN_FMT_91      0x91
 #define BGN_FMT_02      0x02        // 32 bit unsigned register (6 bytes) 
-#define BGN_FMT_42      0x42        // used by channel 0xCD, STORLOGNM (with divisor = 10)
-#define BGN_FMT_03      0x03        // Timer value (5 bytes, 0x75 only), last 3 bytes are HH:MM:SS
+#define BGN_FMT_42      0x42        // used by channel 0xCD/STORLOGNM (with divisor = 10)
+#define BGN_FMT_03      0x03        // Timer value (5 bytes, 0x75/TIMER only), last 3 bytes are HH:MM:SS
 #define BGN_FMT_04      0x04        // 4 bytes, byte 1 not used (0x00), bytes 2-4 are ASCII, like " T ", " F ", "OFF", "ON " or "---"
-                                    // observed: 0x31: " F ", " A " (DEPTH signal quality, F=bad, A=exccelent)
+                                    // observed: 0x31: " F ", " A " (DEPTH signal quality, F=bad, A=excellent)
                                     //           alarm setting: "OFF" (when set a 'numeric datatype' is used)
                                     //           alarm state:   "ON " (=alarm), "OFF" (=OK)
                                     //           bad signal: "---" (depth only)
@@ -558,9 +559,9 @@ union CH {
                                     // (a null-string) is send.
 #define BGN_FMT_08      0x08        // 16 bit unsigned register (0-999), optionally scaled down to 99.9, 9.9 0r 0.9 using the divisor
 #define BGN_FMT_18      0x18        // used by WA and OC
-#define BGN_FMT_48      0x48        // used by channel 0xCF, TRIPLOGNM (with fixed divisor = 10)
-#define BGN_FMT_88      0x88        // used by channel 0xE8, WPD (with fixed divisor = 100)
-#define BGN_FMT_0A      0x0A        // used by 0xFB, WPID, 4 ASCII characters
+#define BGN_FMT_48      0x48        // used by channel 0xCF/TRIPLOGNM (with fixed divisor = 10)
+#define BGN_FMT_88      0x88        // used by channel 0xE8/WPD (with fixed divisor = 100)
+#define BGN_FMT_0A      0x0A        // used by 0xFB/WPID, 4 ASCII characters
 #define BGN_FMT_0C      0x0C        // 3 letter error message, like "INV"
 #define BGN_FMT_9D      0x9D        // send by QUAD/DEPTH/SETUP anchor alarm (7 bytes payload)
 #define BGN_FMT_0D      0x0D        // used for dual values (Anchor Alarm Shallow & Deep, relative)
@@ -865,8 +866,8 @@ typedef struct {
             } VTG;
             struct {
                 NMEA2K_VALUE XTE;       // Cross Track Error, RMB#2 [NM]
-                NMEA2K_VALUE WPID_FROM; // FROM WaypointID [ASCII text, 11 characters + NULL]
-                NMEA2K_VALUE WPID_TO;   // TO WaypointID, RMB#4 [ASCII text, 11 characters + NULL]
+                NMEA2K_VALUE WPOID;     // Origin Waypoint ID [ASCII text, 11 characters + NULL]
+                NMEA2K_VALUE WPDID;     // Destination Waypoint ID, RMB#4 [ASCII text, 11 characters + NULL]
                 NMEA2K_VALUE WPD;       // Waypoint Distance, RMB#10 [NM]
                 NMEA2K_VALUE WPB;       // Waypoint Bearing, RMB#11 [DegT]
                 NMEA2K_VALUE RMB_SEL;   // when CHN_98 is received, navigation data is present/available

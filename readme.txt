@@ -41,3 +41,4 @@ project/
 - add changes to your staging						git add *.h *.c
 - commit changes to your repository					git commit -m {description}
 - publish commits to repository						git push
+- rename a file in the repo						git mv {existingname} {newname}

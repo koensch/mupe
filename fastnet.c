@@ -16,7 +16,7 @@
 #include <string.h>
 #include <errno.h>
 
-#include "bgnet.h"
+#include "bgnetio.h"
 
 static int set_interface_attribs(char *cPort, int fd, int speed, int databits, int stopbits, const char *parity, const char *mode)
 {

@@ -3,13 +3,16 @@
 #      11-01 KS renamed application binary 
 #
 CC      = gcc
+
+# get GIT version ID
 GIT_VERSION = \"$(shell git describe --abbrev=4 --dirty --always --tags)\"
 
 # compiler flags (debug version)
-CFLAGS  = -Wall -Wextra -std=gnu99 -pthread -D GIT_VER=$(GIT_VERSION) -g -O2
+CFLAGS  = -Wall -Wextra -std=gnu99 -pthread -D GIT_VER=$(GIT_VERSION) -fstack-protector -fsanitize=address -ggdb -O0 -Wpedantic
+
 # compiler flags (production version)
-#CFLAGS  = -Wall -Wextra -std=gnu99 -pthread -D GIT_VER=$(GIT_VERSION)
-#LDFLAGS = -pthread -lcjson -lcrypto
+#CFLAGS  = -Wall -Wextra -std=gnu99 -pthread -D GIT_VER=$(GIT_VERSION) -fstack-protector -fsanitize=address
+
 LDFLAGS = -pthread -lcjson -lcrypto
 
 SRC = main.c \
@@ -18,7 +21,7 @@ SRC = main.c \
       app_state.c \
       fastnet.c \
       nmea0183.c \
-      bgnet.c \
+      bgnetio.c \
       ethernet.c \
       timer.c \
       webserver.c \
@@ -29,7 +32,7 @@ H = config.h \
 	app_state.h \
 	fastnet.h \
 	nmea0183.h \
-	bgnet.h \
+	bgnetio.h \
 	ethernet.h \
 	timer.h \
 	webserver.h \

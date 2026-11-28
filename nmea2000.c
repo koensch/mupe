@@ -1,7 +1,7 @@
 #include "nmea2000.h"
 #include "app_state.h"
 #include "logger.h"
-#include "bgnet.h"
+#include "bgnetio.h"
 
 #include <linux/can.h>
 #include <linux/can/raw.h>
@@ -96,7 +96,7 @@ static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct can_frame *f)
     pthread_mutex_unlock(&g_data_mutex);
 
     struct tm *ptmInfo;
-    char asciibuffer[40];
+    char asciibuffer[BGNET_TIME_FMT_SIZE];
     ptmInfo = localtime(&g_n2kdata.boat.time.value.tTime);
     strftime(asciibuffer, sizeof(asciibuffer), BGNET_TIME_FMT, ptmInfo);
 
@@ -333,6 +333,7 @@ static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct can_frame *f)
     if (cog_raw == 0xFFFF) {
         // no data do not update
     } else {
+        // COG is not used in BGNET, we include it here for completeness
         double cog = cog_raw * 1e-4; /* radians */
         pthread_mutex_lock(&g_data_mutex);
         g_n2kdata.pos.cog.value.dValue = cog;
@@ -409,6 +410,76 @@ static void parse_pgn_129283(BGNET_CTRL *pCtrl, const struct can_frame *f)
         g_n2kdata.pos.xte.source = BGN_SOURCE_NMEA;
         CounterUp(&g_n2kdata.pos.xte.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         pthread_mutex_unlock(&g_data_mutex);
+    }
+}
+/* 129284 - Navigation Data
+ * byte 0       SID   Sequence ID to group 'fast packages'
+ * byte 1-4     Distance to destination waypoint (0.01m per bit, 0xFFFFFFFF= Unavailable)
+ * byte 5       References
+ *                01-00 0x03 - Course Bearing Reference (0=True, 1=Magnetic, 2=Error, 3=Unavailable)
+ *                03-02 0x0C - Perpendicular Crossed (0=No, 1=Yes, 2=Error, 3=Unavailable)
+ *                05-04 0x30 - Arrival Circle Entered (0=No, 1=Yes, 2=Error, 3=Unavailable)
+ *                07-06 0xC0 - Calculation Type (0=Great Circle, 1=Rhumb Line, 2=Error, 3=Unavailable)
+ * byte 6-9     ETA time (0.0001s since midnight, 0xFFFFFFFF= Unavailable)
+ * byte 10-11   ETA date (1 day since 01-01-1970, 0xFFFF= Unavailable)
+ * byte 12-13   Bearing, Origin to Destination (0.0001 rad, 0xFFFF= Unavailable)
+ * byte 14-15   Bearing, Position to Destination(0.0001 rad, 0xFFFF= Unavailable)
+ * byte 16-19   Origin Waypoint number (0xFFFFFFFF= Unavailable)
+ * byte 20-23   Destination Waypoint number (0xFFFFFFFF= Unavailable)
+ * byte 24-27   Destination Waypoint Latitude (1e-7 deg (+=North, -=South, 0x7FFFFFFF= Unavailable)
+ * byte 28-31   Destination Waypoint longiture (1e-7 deg (+=East, -=West, 0x7FFFFFFF= Unavailable)
+ * byte 32-33   Waypoint Closing Velocity (0.01 m/s, +=approaching, -=moving away, 0x7FFF= Unavailable)
+ */
+static void parse_pgn_129284(BGNET_CTRL *pCtrl, const struct can_frame *f)
+{
+    uint32_t wpd_raw = n2k_u32(f->data[1], f->data[2], f->data[3], f->data[4]);
+    uint8_t ref_raw = f->data[5];
+    uint16_t wpb_raw = n2k_u16(f->data[14], f->data[15]);
+    uint32_t wpoid_raw = n2k_u32(f->data[16], f->data[17], f->data[18], f->data[19]);
+    uint32_t wpdid_raw = n2k_u32(f->data[20], f->data[21], f->data[22], f->data[23]);
+
+    // our navigation only works with TRUE courses & distances
+    switch (ref_raw & 0x03) {
+        case 0: // True
+            pthread_mutex_lock(&g_data_mutex);
+            if (wpd_raw == 0xFFFFFFFF) {
+                // no data do not update
+            } else{
+                double wpd = BGNET_M2NM(wpd_raw * 1e-2);
+                g_n2kdata.pos.wpd.value.dValue = wpd;
+                g_n2kdata.pos.wpd.source = BGN_SOURCE_NMEA;
+                CounterUp(&g_n2kdata.pos.wpd.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+            }
+            if (wpb_raw == 0xFFFF) {
+                // no data do not update
+            } else{
+                double wpb = BGNET_RAD2DEG(wpb_raw * 1e-4);
+                g_n2kdata.pos.wpb.value.dValue = wpb;
+                g_n2kdata.pos.wpb.source = BGN_SOURCE_NMEA;
+            }
+            if (wpoid_raw == 0xFFFFFFFF) {
+                // no data do not update
+            } else{
+                // ORIGIN Waypoint is not used in BGNET, we include it here for completeness
+                snprintf(g_n2kdata.pos.wpoid.value.cString, BGNET_SAFECOPY_MAX, "%011ld", (wpoid_raw%100000000000));
+                g_n2kdata.pos.wpoid.source = BGN_SOURCE_NMEA;
+                CounterUp(&g_n2kdata.pos.wpoid.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+            }
+            if (wpdid_raw == 0xFFFFFFFF) {
+                // no data do not update
+            } else{
+                // NMEA 2000 transmits a "Waypoint Number" (in range from 0x00000000-0xFFFFFFFF) that we need to convert to a ASCII string.
+                // In the target we only have space for 12 characters (including the NULL byte)
+                // We use the remainder, so we get a truncated value in range 00..00 to 99..99 (with leading 0's). When received by PILOT,
+                // it will use the last 4 characters in the NETWORK system only.
+                snprintf(g_n2kdata.pos.wpdid.value.cString, BGNET_SAFECOPY_MAX, "%011ld", (wpdid_raw%100000000000));
+                g_n2kdata.pos.wpdid.source = BGN_SOURCE_NMEA;
+                CounterUp(&g_n2kdata.pos.wpdid.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+            }
+            pthread_mutex_unlock(&g_data_mutex);
+            break;
+        default: // all others do nothing
+            break;
     }
 }
 /* 130306 - Wind Data
@@ -515,6 +586,7 @@ void *nmea2000_thread(void *arg)
         return NULL;
     }
 
+    // clear read buffer, initialize with configured device/interface and open it
     memset(&ifr, 0, sizeof(ifr));
     snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", &pCtrl->pCfg->nmea2000.can_interface[0]);
     if (ioctl(s, SIOCGIFINDEX, &ifr) < 0) {
@@ -571,8 +643,9 @@ void *nmea2000_thread(void *arg)
                         case 129026: parse_pgn_129026(pCtrl, &frame); break;   // GPS - COG/SOG (only SOG handled by NETWORK, others also used for NMEA0183 output)
                         case 129029: parse_pgn_129029(pCtrl, &frame); break;   // GNSS - DATE/TIME/LON/LAT/ALT (can not be handled by NETWORK devices, used for NMEA0183 output)
                         case 129283: parse_pgn_129283(pCtrl, &frame); break;   // XTE
+                        case 129284: parse_pgn_129284(pCtrl, &frame); break;   // NAV data
                         case 130306: parse_pgn_130306(pCtrl, &frame); break;   // Wind - AWS/AWA/TWS/TWA
-                        case 130316: parse_pgn_130316(pCtrl, &frame); break;   // Temperature (seawater, wind)
+                        case 130316: parse_pgn_130316(pCtrl, &frame); break;   // Temperature (seawater, air)
                         default:
                             iValid = 0;
                         break;

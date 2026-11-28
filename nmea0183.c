@@ -10,13 +10,13 @@
 #include "app_state.h"
 #include "config.h"
 #include "logger.h"
-#include "bgnet.h"
+#include "bgnetio.h"
 
 #include "nmea0183.h"
 
 
 // return a string with the recognized and by PILOT supported NMEA sentences
-char *bgnet_nmea_sentences(char *cBuffer, uint8_t ucEnable) {
+char *bgnet_nmea0183_sentences(char *cBuffer, uint8_t ucEnable) {
     int i, j;    
 
     // supported sentences by PILOT
@@ -39,7 +39,7 @@ char *bgnet_nmea_sentences(char *cBuffer, uint8_t ucEnable) {
     return(cBuffer);
 }
 
-static unsigned char set_interface_pilot(BGNET_NMEA_CTRL *pNMEA, char *cNav)
+static unsigned char bgnet_nmea0183_pilot(BGNET_NMEA_CTRL *pNMEA, char *cNav)
 {
     int i;
     unsigned char r; 
@@ -63,7 +63,7 @@ static unsigned char set_interface_pilot(BGNET_NMEA_CTRL *pNMEA, char *cNav)
 }
 
 // pop the next sentence type from the list
-uint8_t bgnet_nmea_ctrl_pop(BGNET_NMEA_CTRL *pNMEA, time_t t) {
+uint8_t bgnet_nmea0183_ctrl_pop(BGNET_NMEA_CTRL *pNMEA, time_t t) {
     uint8_t r;
     r = BGNET_NMEA0183_OFF;
     while (1) { // endless loop
@@ -91,7 +91,7 @@ uint8_t bgnet_nmea_ctrl_pop(BGNET_NMEA_CTRL *pNMEA, time_t t) {
 // 1 - first character must be "$" (is skipped for checksum calculation)
 // 2 - the separator between the sentence and the checksum is a "*" (is skipped for checksum calculation)
 // 3 - maximum length of the whole sentence (including the "$" and the "*zz") shall not be bigger that 82 characters
-uint16_t bgnet_checksum_nmea0183_calc(char *cNMEA, int iStart, int iLen) {
+uint16_t bgnet_nmea0183_checksum_calc(char *cNMEA, int iStart, int iLen) {
     uint16_t uCS = 0x00;
     int i;
     for (i = iStart; i < (iStart+iLen); i ++) {
@@ -99,7 +99,7 @@ uint16_t bgnet_checksum_nmea0183_calc(char *cNMEA, int iStart, int iLen) {
     }
     return(uCS);
 }
-char *bgnet_checksum_nmea0183(char *cNMEA) {
+char *bgnet_nmea0183_checksum(char *cNMEA) {
     uint16_t uiCS = 0xFF, ucCS;
     int iLen = 0;
     // we need 5 characters to add + terminating null byte (to satisfy C), make sure our sentence remains within the character limit
@@ -107,7 +107,7 @@ char *bgnet_checksum_nmea0183(char *cNMEA) {
     if (iLen>0) {
         if ((cNMEA[0] == BGNET_ASC_DOLLAR) & (iLen < (BGNET_NMEA0183_SIZE-5)) & (cNMEA[iLen-1] == BGNET_ASC_ASTERIX)) {
             // calculate CS, skip the 1st character ($) and the last character (*)
-            uiCS = bgnet_checksum_nmea0183_calc(cNMEA, 1, iLen-1-1);
+            uiCS = bgnet_nmea0183_checksum_calc(cNMEA, 1, iLen-1-1);
             // convert the CS (0-0xFF) to 2-bytes HEX/ASCII
             ucCS = bin2hex(uiCS);
             // append the CS characters
@@ -151,28 +151,28 @@ int bLive(BGNET_CTRL *pCtrl, NMEA2K_VALUE *pN) {
 //
 // This is the way to get navigation data into PILOT (and let PILOT send it onto the NETWORK. PILOT does not
 // accept new Waypoints other than via NMEA input.
-size_t intMakeSentenceNMEA(BGNET_CTRL *pCtrl, char *cBuffer, unsigned char ucMask) {
+size_t bgnet_nmea0183_MakeSentence(BGNET_CTRL *pCtrl, char *cBuffer, unsigned char ucMask) {
     char szWork[128];
     int iTest = 0;
     strcpy(cBuffer, "");
     iTest = 1; // enable 
     switch (ucMask) {
         case BGNET_NMEA0183_APA: // the APA sentence is replaced by the APB; we use the same variables (but just some less variables)
-            if ((iTest==1) | (bLive(pCtrl, &g_n2kdata.pos.xte) & bLive(pCtrl, &g_n2kdata.pos.wpb) & bLive(pCtrl, &g_n2kdata.pos.wpid_to))) {
+            if ((iTest==1) | (bLive(pCtrl, &g_n2kdata.pos.xte) & bLive(pCtrl, &g_n2kdata.pos.wpb) & bLive(pCtrl, &g_n2kdata.pos.wpoid))) {
                 snprintf(cBuffer, BGNET_NMEA0183_SIZE, "$IIAPA,A,A,%.2f,%s,N,V,V,%.1f,M,%s*",
                                                         fabs(g_n2kdata.pos.xte.value.dValue),
                                                         strSteerTo(g_n2kdata.pos.xte.value.dValue),
                                                         g_n2kdata.pos.wpb.value.dValue,
-                                                        bgnet_safecopy(szWork, g_n2kdata.pos.wpid_to.value.cString)
+                                                        bgnet_safecopy(szWork, g_n2kdata.pos.wpoid.value.cString)
                                                         );
             }
             break;
         case BGNET_NMEA0183_APB: // APB is the 'fixed' version of APA. You should not be using APA
-            if ((iTest==1) | (bLive(pCtrl, &g_n2kdata.pos.xte) & bLive(pCtrl, &g_n2kdata.pos.wpid_to) & bLive(pCtrl, &g_n2kdata.pos.wpb))) {
+            if ((iTest==1) | (bLive(pCtrl, &g_n2kdata.pos.xte) & bLive(pCtrl, &g_n2kdata.pos.wpdid) & bLive(pCtrl, &g_n2kdata.pos.wpb))) {
                 snprintf(cBuffer, BGNET_NMEA0183_SIZE, "$IIAPB,A,A,%.2f,%s,N,A,A,,M,%s,%.1f,M,,M*",
                                                         fabs(g_n2kdata.pos.xte.value.dValue),
                                                         strSteerTo(g_n2kdata.pos.xte.value.dValue),
-                                                        bgnet_safecopy(szWork, g_n2kdata.pos.wpid_to.value.cString),
+                                                        bgnet_safecopy(szWork, g_n2kdata.pos.wpdid.value.cString),
                                                         g_n2kdata.pos.wpb.value.dValue
                                                         );
             }
@@ -186,12 +186,12 @@ size_t intMakeSentenceNMEA(BGNET_CTRL *pCtrl, char *cBuffer, unsigned char ucMas
             break;
         // $GNRMB,A,1.56,R,M1,M2,3526.624914,N,13241.976383,E,11.22,276.5,-22.2,*73
         case BGNET_NMEA0183_RMB: // PILOT (in NAV mode)
-            if ((iTest==1) | (bLive(pCtrl, &g_n2kdata.pos.xte) & bLive(pCtrl, &g_n2kdata.pos.wpid_to) & bLive(pCtrl, &g_n2kdata.pos.wpd) & bLive(pCtrl, &g_n2kdata.pos.wpb))) {
+            if ((iTest==1) | (bLive(pCtrl, &g_n2kdata.pos.xte) & bLive(pCtrl, &g_n2kdata.pos.wpdid) & bLive(pCtrl, &g_n2kdata.pos.wpd) & bLive(pCtrl, &g_n2kdata.pos.wpb))) {
 //                snprintf(cBuffer, BGNET_NMEA0183_SIZE, "$IIRMB,A,%.2f,%s,M1,%s,,,,,%.2f,%.1f,,,*",
                 snprintf(cBuffer, BGNET_NMEA0183_SIZE, "$IIRMB,A,%.2f,%s,M1,%s,3526.624914,N,13241.976383,E,%.2f,%.1f,1.23,A,E*",
                                                         fabs(g_n2kdata.pos.xte.value.dValue),
                                                         strSteerTo(g_n2kdata.pos.xte.value.dValue),
-                                                        bgnet_safecopy(szWork, g_n2kdata.pos.wpid_to.value.cString),
+                                                        bgnet_safecopy(szWork, g_n2kdata.pos.wpdid.value.cString),
                                                         g_n2kdata.pos.wpd.value.dValue,
                                                         g_n2kdata.pos.wpb.value.dValue
                                                         );
@@ -220,7 +220,7 @@ size_t intMakeSentenceNMEA(BGNET_CTRL *pCtrl, char *cBuffer, unsigned char ucMas
             snprintf(cBuffer, BGNET_NMEA0183_SIZE, "$GPERR,unsupported sentence type 0x%02X*", ucMask);
             break;
     }
-    bgnet_checksum_nmea0183(cBuffer); // append Checksum to sentence
+    bgnet_nmea0183_checksum(cBuffer); // append Checksum to sentence
     return(strlen(cBuffer)); // strlen does not include the NULL terminator
 }
 
@@ -293,7 +293,7 @@ static int set_interface_attribs(unsigned char ucEnable, char *chPort, int *fd, 
 
     r = ioctl(*fd, TCSETS, ptty);
     if (r == 0) {
-        log_info("NMEA0183 serial settings: port %s, %d baud, %d databits, %d stopbits, %s parity (%s)", chPort, speed, databits, stopbits, parity, bgnet_nmea_sentences(strWork, ucEnable));
+        log_info("NMEA0183 serial settings: port %s, %d baud, %d databits, %d stopbits, %s parity (%s)", chPort, speed, databits, stopbits, parity, bgnet_nmea0183_sentences(strWork, ucEnable));
     } else {
         log_error("NMEA0183 serial settings: ioctl error %d", r);
         return -1;
@@ -356,7 +356,7 @@ void *nmea0183_thread(void *arg)
             log_error("NMEA0183 serial port1: open(): %s", strerror(errno));
         } else {
             // enable NMEA1083 sentences for this port
-            pCtrl->pCfg->nmea0183.port1.enable = set_interface_pilot(&pCtrl->BGNET.PILOT.NMEA.PORT1, pCtrl->pCfg->nmea0183.port1.nav);
+            pCtrl->pCfg->nmea0183.port1.enable = bgnet_nmea0183_pilot(&pCtrl->BGNET.PILOT.NMEA.PORT1, pCtrl->pCfg->nmea0183.port1.nav);
             if (pCtrl->pCfg->nmea0183.port1.enable == BGNET_NMEA0183_OFF) {
                 // no sentences selected
                 log_error("NMEA0183 serial port1: no valid NMEA0183 sentences selected");
@@ -382,7 +382,7 @@ void *nmea0183_thread(void *arg)
             log_error("NMEA0183 serial port2: open(): %s", strerror(errno));
         } else {
             // enable NMEA1083 sentences for this port
-            pCtrl->pCfg->nmea0183.port2.enable = set_interface_pilot(&pCtrl->BGNET.PILOT.NMEA.PORT2, pCtrl->pCfg->nmea0183.port2.nav);
+            pCtrl->pCfg->nmea0183.port2.enable = bgnet_nmea0183_pilot(&pCtrl->BGNET.PILOT.NMEA.PORT2, pCtrl->pCfg->nmea0183.port2.nav);
             if (pCtrl->pCfg->nmea0183.port2.enable == BGNET_NMEA0183_OFF) {
                 // no sentences selected
                 log_error("NMEA0183 serial port2: no valid NMEA0183 sentences selected");
@@ -415,23 +415,26 @@ void *nmea0183_thread(void *arg)
         size_t nRx1 = 0, nTx1 = 0, nRx2 = 0, nTx2 = 0;
 
         while (g_running) {
+
             if (fd1 == 0) {
                 // port not configured
             } else {
                 interface_handler(fd1, &nRx1, NMEA_Rx1, &nTx1, NMEA_Tx1);
                 if (nTx1 == 0) {
-                    uiSentenceID = bgnet_nmea_ctrl_pop(&pCtrl->BGNET.PILOT.NMEA.PORT1, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
-                    nTx1 = intMakeSentenceNMEA(pCtrl, NMEA_Tx1, uiSentenceID);
+                    uiSentenceID = bgnet_nmea0183_ctrl_pop(&pCtrl->BGNET.PILOT.NMEA.PORT1, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+                    nTx1 = bgnet_nmea0183_MakeSentence(pCtrl, NMEA_Tx1, uiSentenceID);
                     log_debug("NMEA port1: %s, sentenceID: 0x%02X, %d characters written", NMEA_Tx1, uiSentenceID, nTx1);
                 }
             }
+            usleep(MSEC100);
+
             if (fd2 == 0) {
                 // port not configured
             } else {
                 interface_handler(fd2, &nRx2, NMEA_Rx2, &nTx2, NMEA_Tx2);
                 if (nTx2 == 0) {
-                    uiSentenceID = bgnet_nmea_ctrl_pop(&pCtrl->BGNET.PILOT.NMEA.PORT2, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
-                    nTx2 = intMakeSentenceNMEA(pCtrl, NMEA_Tx2, uiSentenceID);
+                    uiSentenceID = bgnet_nmea0183_ctrl_pop(&pCtrl->BGNET.PILOT.NMEA.PORT2, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+                    nTx2 = bgnet_nmea0183_MakeSentence(pCtrl, NMEA_Tx2, uiSentenceID);
                     log_debug("NMEA port2: %s, sentenceID: 0x%02X, %d characters written", NMEA_Tx2, uiSentenceID, nTx2);
                 }
             }

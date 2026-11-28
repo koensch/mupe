@@ -13,19 +13,30 @@ int load_config(const char *filename, Config *cfg)
         return -1;
     }
 
+    // check the size of file
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     fseek(f, 0, SEEK_SET);
 
+    // allocate buffer to receive whole file, add 1 as string terminator
     char *data = malloc(len + 1);
     if (!data) {
         fclose(f);
         return -1;
     }
-    fread(data, 1, len, f);
+
+    // read contents of file, append null-terminator
+    size_t rc = fread(data, 1, len, f);
     data[len] = BGNET_ASC_NULL;
     fclose(f);
+    if ((long)rc == len) {
+        // size received equals size expected
+    } else {
+        fprintf(stderr, "Unable to read whole file\n");
+        return -1;
+    }
 
+    // parse JSON contents of file
     cJSON *root = cJSON_Parse(data);
     free(data);
     if (!root) {
@@ -35,6 +46,7 @@ int load_config(const char *filename, Config *cfg)
 
     // clear config structure (also makes all strings into NULL strings)
     memset(cfg, 0, sizeof(*cfg));
+
     // apply some defaults to make sure we can log some errors incase someone did not configure config.json correctly
     strcpy(cfg->logger.str_log_file, ApplicationName);
     strcpy(cfg->logger.str_log_level, "warn");
@@ -78,6 +90,7 @@ int load_config(const char *filename, Config *cfg)
         cfg->nmea0183.databits  = cJSON_GetObjectItem(nmea0183, "databits")->valueint;
         cfg->nmea0183.stopbits  = cJSON_GetObjectItem(nmea0183, "stopbits")->valueint;
         snprintf(cfg->nmea0183.parity, sizeof(cfg->nmea0183.parity), "%s", cJSON_GetObjectItem(nmea0183, "parity")->valuestring);
+        // assume ports are disabled
         cfg->nmea0183.port1.enable  = BGNET_NMEA0183_OFF;
         cfg->nmea0183.port2.enable  = BGNET_NMEA0183_OFF;
     }

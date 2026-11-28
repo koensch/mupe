@@ -8,7 +8,7 @@
 #include "app_state.h"
 #include "config.h"
 #include "logger.h"
-#include "bgnet.h"
+#include "bgnetio.h"
 
 #define BGNET_COMMANDTYPE_REQ   1
 #define BGNET_COMMANDTYPE_DTA   2
@@ -668,13 +668,13 @@ void bgnet_initialize(BGNET_CTRL *pCtrl) {
         pCtrl->BGNET.PILOT.NMEA.RMB.XTE.source = BGN_SOURCE_ACP;
         CounterInit(&pCtrl->BGNET.PILOT.NMEA.RMB.XTE.Counter, t);
 
-        bgnet_safecopy(pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.value.cString, BGNET_WPID_FROM_INIT);
-        pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.source = BGN_SOURCE_ACP;
-        CounterInit(&pCtrl->BGNET.PILOT.NMEA.RMB.WPID_FROM.Counter, t);
+        bgnet_safecopy(pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.value.cString, BGNET_WPOID_INIT);
+        pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.source = BGN_SOURCE_ACP;
+        CounterInit(&pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.Counter, t);
 
-        bgnet_safecopy(pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.value.cString, BGNET_WPID_TO_INIT);
-        pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.source = BGN_SOURCE_ACP;
-        CounterInit(&pCtrl->BGNET.PILOT.NMEA.RMB.WPID_TO.Counter, t);
+        bgnet_safecopy(pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.value.cString, BGNET_WPDID_INIT);
+        pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.source = BGN_SOURCE_ACP;
+        CounterInit(&pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.Counter, t);
 
         pCtrl->BGNET.PILOT.NMEA.RMB.WPD.value.dValue = 9.876;
         pCtrl->BGNET.PILOT.NMEA.RMB.WPD.source = BGN_SOURCE_ACP;
@@ -920,7 +920,7 @@ void bgnet_initialize(BGNET_CTRL *pCtrl) {
 
         log_debug("bgnet_initialize: Done");
     }
-};
+}
 
 // get the command label from the Command Definition Table
 char *strCommandLabel(BGNET_CTRL *pCtrl, char *pBuf, unsigned char ucCMD) {
@@ -930,7 +930,7 @@ char *strCommandLabel(BGNET_CTRL *pCtrl, char *pBuf, unsigned char ucCMD) {
         strcpy(pBuf, "undefined command");  // must be shorter than BGNET_CMD_LABEL_MAX/20
     }
     return(pBuf);
-};
+}
 
 // get the channel label from the Channel Definition Table
 char *strChannelLabel(BGNET_CTRL *pCtrl, char *pBuf, unsigned char ucCHN) {
@@ -940,7 +940,7 @@ char *strChannelLabel(BGNET_CTRL *pCtrl, char *pBuf, unsigned char ucCHN) {
         strcpy(pBuf, "undefined channel");  // must be shorter than BGNET_CHN_LABEL/20
     }
     return(pBuf);
-};
+}
 
 // encode a frame (with or without payload)
 size_t bgnet_encode_frame(FRAME_H *pFH, unsigned char ucTo, unsigned char ucFrom, unsigned char ucCmd, unsigned char *payload, unsigned char ucPL) {
@@ -1087,7 +1087,8 @@ char *decode_channel_string(char *pStr, union CH *puCH) {
                 // 3= double, value in dRawValue, scaled
     unsigned int d;
     const double fDiv[4]    = { 1.0,   10.0,  100.0, 1000.0};
-    const char cPrint[4][6] = {"%d", "%.1f", "%.2f", "%.3f"};
+    const char cPrint[4][6] = {"%d", "%.1f", "%.2f", "%.3f"}; 
+    // switch by format/datatype
     switch(puCH->s.FMT & BGNET_FMT_DT) {
         case BGN_FMT_00:
             // no databytes are used, it's only the presence of the channel that has the meaning
@@ -1114,17 +1115,19 @@ char *decode_channel_string(char *pStr, union CH *puCH) {
             iRawValue = decode_channel_numeric(puCH);
             iValid = 1;
             break;
-        case BGN_FMT_03: // 3 bytes timer value (0x75, timer)
-                         // note: QUAD displays H:MM:SS maximum (left digit is not displayed)
-                         //       DATA displays H:MM, SS is displayed in the topline
+        case BGN_FMT_03: // 3 bytes timer value (0x75, timer), (leftmost H digit is not displayed)
+                         // note: QUAD displays H:MM:SS
+                         //       DATA displays H:MM (with 'SS' displayed in the topline)
             sprintf(pStr,"%02d:%02d:%02d", puCH->s.cv.uB[0], puCH->s.cv.uB[1], puCH->s.cv.uB[2]);
             iValid = 2;
             break;
         case BGN_FMT_04: // 3 bytes ASCII, byte 0 is unused
-            pStr[0] = puCH->s.cv.uB[1];
-            pStr[1] = puCH->s.cv.uB[2];
-            pStr[2] = puCH->s.cv.uB[3];
-            pStr[3] = BGNET_ASC_NULL;
+            pStr[0] = BGNET_ASC_SQUOTE;
+            pStr[1] = puCH->s.cv.uB[1];
+            pStr[2] = puCH->s.cv.uB[2];
+            pStr[3] = puCH->s.cv.uB[3];
+            pStr[4] = BGNET_ASC_SQUOTE;
+            pStr[5] = BGNET_ASC_NULL;
             iValid = 2;
             break;
         case BGN_FMT_07: // variable length ASCII string (null-terminated)
@@ -1160,18 +1163,22 @@ char *decode_channel_string(char *pStr, union CH *puCH) {
             }
             break;
         case BGN_FMT_0A: // 4 bytes ASCII (length = 6)
-            pStr[0] = puCH->s.cv.uB[0];
-            pStr[1] = puCH->s.cv.uB[1];
-            pStr[2] = puCH->s.cv.uB[2];
-            pStr[3] = puCH->s.cv.uB[3];
-            pStr[4] = BGNET_ASC_NULL;
+            pStr[0] = BGNET_ASC_SQUOTE;
+            pStr[1] = puCH->s.cv.uB[0];
+            pStr[2] = puCH->s.cv.uB[1];
+            pStr[3] = puCH->s.cv.uB[2];
+            pStr[4] = puCH->s.cv.uB[3];
+            pStr[5] = BGNET_ASC_SQUOTE;
+            pStr[6] = BGNET_ASC_NULL;
             iValid = 2;
             break;
         case BGN_FMT_0C: // 3 bytes ASCII, byte 0 is unused
-            pStr[0] = puCH->s.cv.uB[0];
-            pStr[1] = puCH->s.cv.uB[1];
-            pStr[2] = puCH->s.cv.uB[2];
-            pStr[3] = BGNET_ASC_NULL;
+            pStr[0] = BGNET_ASC_SQUOTE;
+            pStr[1] = puCH->s.cv.uB[0];
+            pStr[2] = puCH->s.cv.uB[1];
+            pStr[3] = puCH->s.cv.uB[2];
+            pStr[4] = BGNET_ASC_SQUOTE;
+            pStr[5] = BGNET_ASC_NULL;
             iValid = 2;
             break;
         case BGN_FMT_0D: // 4 bytes, 2 values 
@@ -1185,7 +1192,7 @@ char *decode_channel_string(char *pStr, union CH *puCH) {
             strcpy(pStr, "mm/ss/dd");
             iValid = 2;
             break;
-        case BGN_FMT_0F: // no data, but on/off state derived from FMT byte (0x0F or 0x1F)
+        case BGN_FMT_0F: // no data, but on/off state derived from FMT byte (0x0F=OFF or 0x1F=ON)
             switch (puCH->s.FMT) {
                 case BGNET_FMT_ON:
                     pStr[0] = BGNET_ASC_O;
@@ -1218,7 +1225,7 @@ char *decode_channel_string(char *pStr, union CH *puCH) {
             iValid = 0;
     }
     switch(iValid) {
-        case 0: // invalue format, result already there
+        case 0: // invalue format, result already there (i hope)
             break;
         case 1: // numerical with auto-scaling
             // get divisor value (0-3) from FMT byte
@@ -2138,7 +2145,7 @@ size_t bgnet_process(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t size) {
 
     // if you want to send data, return the number of bytes in the output buffer
     return(r);
-};
+}
 
 // returns the length of a frame/subframe
 size_t bgnet_sizeof_frame(FRAME_H *pF) {

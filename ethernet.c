@@ -1,7 +1,7 @@
 #include "ethernet.h"
 #include "app_state.h"
 #include "logger.h"
-#include "bgnet.h"
+#include "bgnetio.h"
 
 #include <stdio.h>
 #include <string.h>

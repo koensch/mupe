@@ -37,6 +37,7 @@
 #define BGNET_INCREMENTWRAP(a, b, c, d)     ( (a) + (b) + ((d)-(c)) ) % ( (d)-(c) )
 // whereever we need a time-formatted string
 #define BGNET_TIME_FMT                      "%Y-%m-%d %H:%M:%S"
+#define BGNET_TIME_FMT_SIZE                 40
 // convert RAD to DEG
 #define BGNET_RAD2DEG(r)                    (r * 180.0/BGNET_PI)
 // convert DEG to RAD
@@ -44,7 +45,9 @@
 // convert from K to DegC
 #define BGNET_K2C(k)                        ((double)k + 273.15)
 // convert m/s to KT
-#define BGNET_MS2KT(m)                      (1.94384449 * m)
+#define BGNET_MS2KT(m)                      (m * 1.94384449)
+// convert m to NM
+#define BGNET_M2NM(m)                       (m * 0.000539957)
 
 #define BGNET_RXTXRAW_SIZE              1024    // max size read/write buffer (ethernet, fastnet) to hold the complete frames
 
@@ -53,7 +56,9 @@
 #define BGNET_ASC_LF                    0x0A
 #define BGNET_ASC_CR                    0x0D
 #define BGNET_ASC_SPACE                 0x20
+#define BGNET_ASC_DQUOTE                0x22
 #define BGNET_ASC_DOLLAR                0x24
+#define BGNET_ASC_SQUOTE                0x27
 #define BGNET_ASC_ASTERIX               0x2A
 #define BGNET_ASC_PERIOD                0x2E
 #define BGNET_ASC_0                     0x30
@@ -97,8 +102,8 @@
 // BGNET channel 0xFB allows up to 4 bytes
 // we have an initialisation string of 8 characters to demonstrate how the WP label
 // is communicated. Don't make it too long or you hit the 82 character limit  
-#define BGNET_WPID_FROM_INIT            "WPFROM12"
-#define BGNET_WPID_TO_INIT              "WPTO1234"
+#define BGNET_WPOID_INIT                "WPO1234567"
+#define BGNET_WPDID_INIT                "WPD1234567"
 
 // thread control
 extern volatile int g_running;
@@ -171,8 +176,8 @@ typedef struct {
     NMEA2K_VALUE cog;
     NMEA2K_VALUE sog;
     NMEA2K_VALUE xte;
-    NMEA2K_VALUE wpid_from;
-    NMEA2K_VALUE wpid_to;
+    NMEA2K_VALUE wpoid; // origin ID
+    NMEA2K_VALUE wpdid; // destination ID
     NMEA2K_VALUE wpb;
     NMEA2K_VALUE wpd;
 } NMEA2K_POSITION;
