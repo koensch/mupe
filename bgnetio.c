@@ -2212,25 +2212,28 @@ size_t bgnet_sizeof_channel(BGNET_CTRL *pCtrl, union CH *pCH) {
 // it converts to a string like "0F00AC", "0F 00 AC" or "0x0F 0x00 0x0AC". Realise that the produced
 // string my be much longer that the original byte sequence.
 char *CommandToAscii(char *asciibuf, size_t size, FRAME_H *pF) {
-    int n;
-    size_t y;
+    size_t xLeader, nTail, bSize;
     char cTail[BGN_CMD_ASCII];
     if (pF->CMD == BGNET_COMMAND_INIT) {
         // seems an empty/uninitialized buffer; we can not safely use sizeof_frame()
         strcpy(asciibuf,"---");
     } else {
-        y = bgnet_sizeof_frame(pF);
-        if (y*BYTE2ASCII_SPACED < size) {
-            // it fits, just copy it all
-            byte2ascii(asciibuf, size, (unsigned char *)pF, y, BYTE2ASCII_SPACED);
+        bSize = bgnet_sizeof_frame(pF); // we have so many 'binary' databytes
+        if ((bSize*BYTE2ASCII_SPACED + 1) < size) {
+            // when converted to ASCII, it fits -> copy it all
+            byte2ascii(asciibuf, size, (unsigned char *)pF, bSize, BYTE2ASCII_SPACED);
         } else {
-            // we use a 7-character separation string: " /.../ " to avoid excessive long output
-            // we also copy the first 10 (5 header with CS + 5 first data) and the tail (5 last data + CS = 6 bytes)
-            // 6 bytes tail = 18 ascii characters
-            n = (sizeof(cTail) - strlen(BGN_CMD_ASCII_SEP))/BYTE2ASCII_SPACED; // we have ascii space for 'n' databytes
-            byte2ascii(asciibuf, size, (unsigned char *)pF, n-BGN_CMD_DATA_TAIL, BYTE2ASCII_SPACED);
+            // We have to abbriviate the binary stuff. We reserve n characters for the tail (7 bytes separator + 6 binary databytes)
+            nTail = strlen(BGN_CMD_ASCII_SEP) + (6 * BYTE2ASCII_SPACED); // we have ascii space for separator (7) + 6 databytes
+
+            // this leaves some x ASCII characters in the target buffer; reserve 1 byte for the null byte
+            xLeader = (size - 1 - nTail);
+            // if we have space for x characters, we need 3x for every databyte
+            byte2ascii(asciibuf, size, (unsigned char *)pF, (xLeader/BYTE2ASCII_SPACED), BYTE2ASCII_SPACED);
+            // when we did our calculations correct, we have sufficient space to append the separator string and trailer (6 bytes binary, 18 characters)
             strcat(asciibuf, BGN_CMD_ASCII_SEP); // append separator
-            byte2ascii(cTail, sizeof(cTail), ((unsigned char *)(pF))+y-BGN_CMD_DATA_TAIL, BGN_CMD_DATA_TAIL, BYTE2ASCII_SPACED);
+            // convert trailing portion of binary databytes to ASCII
+            byte2ascii(cTail, sizeof(cTail), ((unsigned char *)(pF))+(bSize-BGN_CMD_DATA_TAIL), BGN_CMD_DATA_TAIL, BYTE2ASCII_SPACED);
             strcat(asciibuf, cTail);
         }
     }

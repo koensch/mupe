@@ -891,7 +891,7 @@ static char* html_head(BGNET_CTRL *pCtrl, char *Buffer, size_t MaxBuf) {
             "h1 {font-family: Verdana; font-size: 17px; margin-left: 20px;}\r\n"
             "h2 {font-family: Verdana; font-size: 15px; margin-left: 20px;}\r\n"
             "h3 {font-family: Verdana; font-size: 13px; margin-left: 20px;}\r\n"
-            "table {border-collapse: collapse; width: 100%; margin: 3px auto;}\r\n"
+            "table {border-collapse: collapse; width: 100%%; margin: 3px auto;}\r\n" // note: to prevent printf processing confusion, use %%
             "th, td {border:2px solid gray; padding: 3px; text-align: left;}\r\n"
             ".no-tel-detect {pointer-events: none; text-decoration: none; color: inherit;}\r\n"
             "</style>\r\n"

@@ -1,6 +1,7 @@
 # 2026-09-20 KS renamed serial.* fastnet.*
 #      10-21 KS added GIT_VERSION stuff
-#      11-01 KS renamed application binary 
+#      11-01 KS renamed application binary
+#	   11-29 KS added address sanitizer, debug/production options
 #
 CC      = gcc
 
@@ -8,12 +9,20 @@ CC      = gcc
 GIT_VERSION = \"$(shell git describe --abbrev=4 --dirty --always --tags)\"
 
 # compiler flags (debug version)
-CFLAGS  = -Wall -Wextra -std=gnu99 -pthread -D GIT_VER=$(GIT_VERSION) -fstack-protector -fsanitize=address -ggdb -O0 -Wpedantic
+CFLAGS  = -Wall -Wextra -std=gnu99 -pthread -D GIT_VER=$(GIT_VERSION) -fstack-protector -g -fsanitize=address -fno-omit-frame-pointer -fno-sanitize-recover -O0 -Wpedantic -Wformat -Wformat-security
 
 # compiler flags (production version)
-#CFLAGS  = -Wall -Wextra -std=gnu99 -pthread -D GIT_VER=$(GIT_VERSION) -fstack-protector -fsanitize=address
+#CFLAGS  = -Wall -Wextra -std=gnu99 -pthread -D GIT_VER=$(GIT_VERSION)
 
-LDFLAGS = -pthread -lcjson -lcrypto
+# link flags (debug version)
+LDFLAGS = -pthread -lcjson -lcrypto -g -fsanitize=address -static-libasan -fno-omit-frame-pointer
+
+# link flags (production version)
+#LDFLAGS = -pthread -lcjson -lcrypto
+
+# Environment variables for AddressSanitizer
+ASAN_OPTIONS = symbolize=1
+ASAN_SYMBOLIZER_PATH = /usr/bin/llvm-symbolizer
 
 SRC = main.c \
       config.c \
