@@ -60,6 +60,8 @@ void app_state_init(void)
     // erase datablock
     memset(&g_n2kdata, 0, sizeof(g_n2kdata));
 
+    CounterInit(&g_n2kdata.sys.heartbeat, t);
+
     NMEAinit(&g_n2kdata.pos.lat, t);
     NMEAinit(&g_n2kdata.pos.lon, t);
     NMEAinit(&g_n2kdata.pos.alt, t);

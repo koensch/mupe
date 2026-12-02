@@ -171,6 +171,9 @@ typedef struct {
     NMEA2K_VALUE log_level;
 } NMEA2K_CFG;
 typedef struct {
+    BGNET_COUNT heartbeat;
+} NMEA2K_SYSTEM;
+typedef struct {
     NMEA2K_VALUE lat;
     NMEA2K_VALUE lon;
     NMEA2K_VALUE alt;
@@ -207,6 +210,7 @@ typedef struct {
 } NMEA2K_PILOT;
 typedef struct {
     NMEA2K_CFG cfg;
+    NMEA2K_SYSTEM sys;
     NMEA2K_POSITION pos;
     NMEA2K_BOAT boat;
     NMEA2K_WIND wind;

@@ -82,7 +82,7 @@ static uint32_t n2k_u32(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3) {
  * byte 2-3     Date            days since 1970-01-01
  * byte 4-7     Time            seconds past midnight
  */
-static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     uint16_t days    = ntohs(n2k_u16(f->data[3], f->data[2])); // days since 1970-01-01
     uint32_t seconds = ntohl(n2k_u32(f->data[7], f->data[6],f->data[5], f->data[4])); // seconds since midnight * 1000
@@ -106,8 +106,9 @@ static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct can_frame *f)
 /* 126993 - Heartbeat
  * byte 0       Reserved        no data
  */
-static void parse_pgn_126993()
+static void parse_pgn_126993(BGNET_CTRL *pCtrl)
 {
+    CounterUp(&g_n2kdata.sys.heartbeat, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
     //log_debug("N2K 126993: Heartbeat");
 }
 
@@ -120,7 +121,7 @@ static void parse_pgn_126993()
  * byte 3-4     order position  angle order, 0.0001 rad/bit or 0xFFFF (no order)
  * byte 5-6     position        measured position, 0.0001 rad/bit, += starboard, -=port
  */
-static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     int16_t order_raw = ntohs(ntohs(n2k_i16(f->data[4], f->data[3]))); 
     int16_t rudder_raw = ntohs(ntohs(n2k_i16(f->data[6], f->data[5]))); 
@@ -165,7 +166,7 @@ static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct can_frame *f)
 
 /* 127250 - Compass
  */
-static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     u_int16_t compass_raw = ntohs(n2k_i16(f->data[2], f->data[1])); // heading, magnetic, range 0-2PI rad, 0-359 Deg
     int16_t deviation_raw = (int16_t)ntohs(n2k_i16(f->data[4], f->data[3])); // deviation, range -PI-+PI, -180/+180 Deg
@@ -230,7 +231,7 @@ static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct can_frame *f)
 /* 128259 - Speed, Water Referenced (Speed Through Water)
  * Water speed: 0.01 m/s
  */
-static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     uint16_t speed_raw = ntohs(n2k_u16(f->data[3], f->data[2]));
 
@@ -263,7 +264,7 @@ static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * Depth: 0.01 m, Offset: 0.01 m
  * We publish depth below transducer (no offset correction here).
  */
-static void parse_pgn_128267(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_128267(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     uint16_t depth_raw  = ntohs(n2k_u16(f->data[1], f->data[0]));
     uint16_t offset_raw = ntohs(n2k_u16(f->data[3], f->data[2]));
@@ -287,7 +288,7 @@ static void parse_pgn_128267(BGNET_CTRL *pCtrl, const struct can_frame *f)
 /* 129025 - Position, Rapid Update (only included lat/lon, no other parameters)
  * LAT/LON in 1e-7 degrees, signed 32-bit
  */
-static void parse_pgn_129025(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_129025(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     int32_t lat_raw = (int32_t)ntohl(n2k_u32(f->data[3], f->data[2], f->data[1], f->data[0]));
     int32_t lon_raw = (int32_t)ntohl(n2k_u32(f->data[7], f->data[6], f->data[5], f->data[4]));
@@ -316,7 +317,7 @@ static void parse_pgn_129025(BGNET_CTRL *pCtrl, const struct can_frame *f)
 /* 129026 - COG & SOG, Rapid Update
  * COG: 0.0001 rad, SOG: 0.01 m/s
  */
-static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     uint16_t cog_raw = ntohs(n2k_u16(f->data[3], f->data[2]));
     uint16_t sog_raw = ntohs(n2k_u16(f->data[5], f->data[4]));
@@ -363,7 +364,7 @@ static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 23-26   Altitude        long integer, signed 1x10^-6 m/bit
  * byte 27      Type            0=GPS, 1=GLONASS, 2=GPS+GLONASS, 3=Galileo
  */
-static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     int32_t alt_raw = (int32_t)n2k_u32(f->data[23], f->data[24], f->data[25], f->data[26]);
 
@@ -388,7 +389,7 @@ static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 2-5     XTE (int32, 0.01m, <0= Steer RIGHT, >0= Steer LEFT)
  * byte 6-7     NMEA Reserved (uint16, typically 0xFFFF)
  */
-static void parse_pgn_129283(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_129283(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     int32_t xte_raw = (int32_t)n2k_u32(f->data[2], f->data[3], f->data[4], f->data[5]);
 
@@ -421,7 +422,7 @@ static void parse_pgn_129283(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 28-31   Destination Waypoint longiture (1e-7 deg (+=East, -=West, 0x7FFFFFFF= Unavailable)
  * byte 32-33   Waypoint Closing Velocity (0.01 m/s, +=approaching, -=moving away, 0x7FFF= Unavailable)
  */
-static void parse_pgn_129284(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_129284(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     uint32_t wpd_raw = n2k_u32(f->data[1], f->data[2], f->data[3], f->data[4]);
     uint8_t ref_raw = f->data[5];
@@ -482,7 +483,7 @@ static void parse_pgn_129284(BGNET_CTRL *pCtrl, const struct can_frame *f)
  *   2 = Apparent
  *   3 = True (water)
  */
-static void parse_pgn_130306(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_130306(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     uint8_t ref      = f->data[0] & 0x07;
     uint16_t speed_r = n2k_u16(f->data[1], f->data[2]);
@@ -528,7 +529,7 @@ static void parse_pgn_130306(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 3-6     Measurement     long interger (1=0.001K)
  * byte 7       Setpoint        reseved (0xFF) or used by thermostat
  */
-static void parse_pgn_130316(BGNET_CTRL *pCtrl, const struct can_frame *f)
+static void parse_pgn_130316(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     uint8_t source           = f->data[2] & 0x07;
     uint32_t temperature_raw = ntohl(n2k_u32(f->data[6], f->data[5],f->data[4], f->data[3]));
@@ -599,7 +600,9 @@ void *nmea2000_thread(void *arg)
 
     log_info("CAN bus: listening on %s for NMEA2000 messages", &pCtrl->pCfg->nmea2000.can_interface[0]);
 
-    struct can_frame frame;
+    // warning: there are different types of frames, the sort ones (can_frame) and the big ones (canfd_frame)
+    // we might receive big ones, so do not use the small one
+    struct canfd_frame frame;
 
     while (g_running) {
         int n = read(s, &frame, sizeof(frame));
@@ -625,7 +628,7 @@ void *nmea2000_thread(void *arg)
                     iValid = 1;
                     switch (pgn) {  // ADD: SEATEMP, HEADING
                         case 126992: parse_pgn_126992(pCtrl, &frame); break;   // system time
-                        case 126993: parse_pgn_126993(); break;   // heartbeat, no data
+                        case 126993: parse_pgn_126993(pCtrl); break;           // heartbeat, no data
                         case 127245: parse_pgn_127245(pCtrl, &frame); break;   // Rudder position and Commands
                         case 127250: parse_pgn_127250(pCtrl, &frame); break;   // Compass and Deviation
                         case 128259: parse_pgn_128259(pCtrl, &frame); break;   // Speed - STW

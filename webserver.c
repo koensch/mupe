@@ -1397,6 +1397,8 @@ static char* html_NMEA_row(char *Buffer) {
     strftime(asciibuffer, BGNET_DATETIME_FMT_SIZE, BGNET_DATETIME_FMT, ptmInfo);
     snprintf(cLine, sizeof(cLine), cNMEARowS, "NETWORK TIME", "Timestamp", "0x1F010", "-", g_n2kdata.boat.time.Counter.iCounter, (t - g_n2kdata.boat.time.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.time.source), asciibuffer);
     strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowS, "Heartbeat", "Heartbeat frames received", "0x1F011", "-", g_n2kdata.sys.heartbeat.iCounter, (t - g_n2kdata.sys.heartbeat.tTimestamp), strSource(cSource, BGN_SOURCE_NMEA), "");
+    strcat(Buffer, cLine);
 
     snprintf(cLine, sizeof(cLine), cNMEARowD6, "LATITUDE", "DD.MMMMMM North/+ or South/- of the equator [0-90 Deg]", "0x1F805, 0x1F801", "-", g_n2kdata.pos.lat.Counter.iCounter, (t - g_n2kdata.pos.lat.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.lat.source), g_n2kdata.pos.lat.value.dValue);
     strcat(Buffer, cLine);
