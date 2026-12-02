@@ -96,20 +96,11 @@ static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct can_frame *f)
     pthread_mutex_unlock(&g_data_mutex);
 
     struct tm *ptmInfo;
-    char asciibuffer[BGNET_TIME_FMT_SIZE];
+    char asciibuffer[BGNET_DATETIME_FMT_SIZE];
     ptmInfo = localtime(&g_n2kdata.boat.time.value.tTime);
-    strftime(asciibuffer, sizeof(asciibuffer), BGNET_TIME_FMT, ptmInfo);
+    strftime(asciibuffer, BGNET_DATETIME_FMT_SIZE, BGNET_DATETIME_FMT, ptmInfo);
 
     //log_debug("N2K 126992: received time= %s (localtime)", asciibuffer);
-
-    switch(pCtrl->BGNET.SERVICE.NetworkTime.source) {
-        case BGN_SOURCE_NONE:
-        case BGN_SOURCE_ACP:
-        case BGN_SOURCE_NMEA:
-            pCtrl->BGNET.SERVICE.NetworkTime.value.tTime = time_raw;
-            pCtrl->BGNET.SERVICE.NetworkTime.source = BGN_SOURCE_NMEA;
-            CounterUp(&pCtrl->BGNET.SERVICE.NetworkTime.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
-    }
 }
 
 /* 126993 - Heartbeat

@@ -36,8 +36,9 @@
 // WRAP and increment around a range. a= value, b= increment, c= range 
 #define BGNET_INCREMENTWRAP(a, b, c, d)     ( (a) + (b) + ((d)-(c)) ) % ( (d)-(c) )
 // whereever we need a time-formatted string
-#define BGNET_TIME_FMT                      "%Y-%m-%d %H:%M:%S"
-#define BGNET_TIME_FMT_SIZE                 40
+#define BGNET_DATETIME_FMT                  "%Y-%m-%d %H:%M:%S"
+#define BGNET_RUNTIME_FMT                   "%j %H:%M:%S"
+#define BGNET_DATETIME_FMT_SIZE             40
 // convert RAD to DEG
 #define BGNET_RAD2DEG(r)                    (r * 180.0/BGNET_PI)
 // convert DEG to RAD

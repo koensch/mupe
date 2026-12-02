@@ -409,11 +409,6 @@ void bgnet_initialize(BGNET_CTRL *pCtrl) {
         pCtrl->BGNET.SERVICE.SystemTime.source = BGN_SOURCE_ACP;
         CounterInit(&pCtrl->BGNET.SERVICE.SystemTime.Counter, t);
 
-        // NetworkTime // this is the time received from external source (GPS, TFTP, API or whatever), this indicates what others think the time is
-        pCtrl->BGNET.SERVICE.NetworkTime.value.tTime = t;
-        pCtrl->BGNET.SERVICE.NetworkTime.source = BGN_SOURCE_NONE;
-        CounterInit(&pCtrl->BGNET.SERVICE.NetworkTime.Counter, t);
-
         // PILOT watchdog (set by PILOT_HELLO, count-down by timer)
         pCtrl->BGNET.SERVICE.PILOTWD.value.nLong = BGNET_PILOTWD_SET;
         pCtrl->BGNET.SERVICE.PILOTWD.source = BGN_SOURCE_ACP;
@@ -1138,7 +1133,7 @@ char *decode_channel_string(char *pStr, union CH *puCH) {
             switch (puCH->s.CH) {
                 case BGNET_CHN_46_AP_SPEED:
                 case BGNET_CHN_B5_AP_STATUS:
-                    sprintf(pStr,"0x%02X 0x%02X", puCH->s.cv.uB[0], puCH->s.cv.uB[1]);
+                    sprintf(pStr,"0x%02X/0x%02X", puCH->s.cv.uB[0], puCH->s.cv.uB[1]);
                     iValid = 2;
                     break;
                 //case BGNET_CHN_CF_TRIPNM: // it seems that the TRIPLOG has not 1 10.0 divisor, but a 64.0
@@ -2050,7 +2045,7 @@ size_t bgnet_process(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t size) {
         // Send DEPTH data if QUAD or DEPTH are enabled
         //if ((pCtrl->pDEVDT[BGNET_TYPE_NETQUAD & BGNET_TYPE_MASK].iEnable) | (pCtrl->pDEVDT[BGNET_TYPE_NETDEPTH & BGNET_TYPE_MASK].iEnable)) {
             len_pl = makeDEPTHresponse(pCtrl, payload);
-            len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_NETQUAD, BGNET_CMD_01_DATA, payload, len_pl);
+            len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_QUAD, BGNET_CMD_01_DATA, payload, len_pl);
             register_DATA_frame(pCtrl, pFTx);
             // put it for transmission
             memcpy(&buffer[r], pFTx, len_msg); // put output message in write buffer
@@ -2066,7 +2061,7 @@ size_t bgnet_process(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t size) {
         // Send SPEED data if QUAD or SPEED are enabled
         //if ((pCtrl->pDEVDT[BGNET_TYPE_NETQUAD & BGNET_TYPE_MASK].iEnable) | (pCtrl->pDEVDT[BGNET_TYPE_NETSPEED & BGNET_TYPE_MASK].iEnable)) {
             len_pl = makeSPEEDresponse(pCtrl, payload);
-            len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_NETQUAD, BGNET_CMD_01_DATA, payload, len_pl);
+            len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_QUAD, BGNET_CMD_01_DATA, payload, len_pl);
             register_DATA_frame(pCtrl, pFTx);        
             // put it for transmission
             memcpy(&buffer[r], pFTx, len_msg); // put output message in write buffer
@@ -2082,7 +2077,7 @@ size_t bgnet_process(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t size) {
         // note: this routine can also return "nothing to send"
         len_pl = makeACPresponseALARM(pCtrl, payload);
         if (len_pl > 0) {
-            len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_01_DATA, payload, len_pl);
+            len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_01_DATA, payload, len_pl);
             register_DATA_frame(pCtrl, pFTx);        
             // put it for transmission
             memcpy(&buffer[r], pFTx, len_msg); // put output message in write buffer
@@ -2098,7 +2093,7 @@ size_t bgnet_process(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t size) {
         // Send WIND data if WIND is enabled
         //if (pCtrl->pDEVDT[BGNET_TYPE_NETWIND & BGNET_TYPE_MASK].iEnable) {
             len_pl = makeWINDresponseLONG(pCtrl, payload);
-            len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_NETWIND, BGNET_CMD_01_DATA, payload, len_pl);
+            len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_WIND, BGNET_CMD_01_DATA, payload, len_pl);
             register_DATA_frame(pCtrl, pFTx);
             // put it for transmission
             memcpy(&buffer[r], pFTx, len_msg); // put output message in write buffer
@@ -2129,7 +2124,7 @@ size_t bgnet_process(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t size) {
 #ifdef KOEN_COMPASS
     if (pCtrl->BGNET.iTest == BGNET_TEST_COMPASS) {
         len_pl = makeCOMPASSresponse(pCtrl, payload);
-        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_01_DATA, payload, len_pl);
+        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_01_DATA, payload, len_pl);
         register_DATA_frame(pCtrl, pFTx);
         // put it for transmission
         memcpy(&buffer[r], pFTx, len_msg); // put output message in write buffer
@@ -2245,25 +2240,28 @@ char *CommandToAscii(char *asciibuf, size_t size, FRAME_H *pF) {
 size_t register_DATA_frame(BGNET_CTRL *pCtrl, FRAME_H *pF) {
     unsigned char *pucP; // character pointer inside the payload
     union CH *pCH;
-    size_t y, z;
-    time_t t;
+    size_t y=0, z=0;
 
-    // we expect only a single DATA command to have one (or more) channels
-    time(&t);
-    z = 0;
-    if (pF->CMD == BGNET_CMD_01_DATA) {
-        pucP = pF->payload;
-        while (pucP < (pF->payload + pF->PL)) {
-            pCH = (union CH *)pucP;
-            y = bgnet_sizeof_channel(pCtrl, pCH);
-            pCtrl->CHN[pCH->s.CH].iNewChannel = BGN_NEW_SET;
-            pCtrl->CHN[pCH->s.CH].x01.ucFROM = pF->FROM;
-            decode_channel_string(pCtrl->CHN[pCH->s.CH].x01.cValue, pCH);
-            memcpy(pCtrl->CHN[pCH->s.CH].x01.ucRAW, pCH, y);
-            CounterUp(&pCtrl->CHN[pCH->s.CH].x01.CounterRx, t);
-            z++; // next item in payload
-            pucP = pucP + y; // point to next channel in payload
-        }
+    // we expect only a frame with a single DATA command (with at least 1 channel in it's payload)
+    pucP = pF->payload;
+    switch(pF->CMD) {
+        case BGNET_CMD_01_DATA:
+            // loop over the whole payload
+            while (pucP < (pF->payload + pF->PL)) {
+                pCH = (union CH *)pucP;
+                y = bgnet_sizeof_channel(pCtrl, pCH);
+                pCtrl->CHN[pCH->s.CH].iNewChannel = BGN_NEW_SET;
+                pCtrl->CHN[pCH->s.CH].x01.ucFROM = pF->FROM;
+                decode_channel_string(pCtrl->CHN[pCH->s.CH].x01.cValue, pCH);
+                memcpy(pCtrl->CHN[pCH->s.CH].x01.ucRAW, pCH, y);
+                CounterUp(&pCtrl->CHN[pCH->s.CH].x01.CounterRx, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+                z++; // payload channel counter
+                pucP = pucP + y; // payload channel pointer
+            }
+            break;
+        default:
+            // not a DATA command
+            break;
     }
     return(z); // return number of channels
 }
@@ -2606,7 +2604,7 @@ void decode_command_SUBSCRIBE(BGNET_CTRL *pCtrl, FRAME_H *pFRx) {
                         // payload length is 4 + text length
                         len_pl = 4 + strlen(pCtrl->pCHNDT[ucCHN].cLabel);
                         // assemble the frame
-                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_02_LABEL, payload, len_pl);
+                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_02_LABEL, payload, len_pl);
                         // we do the same with our FTx as what we would do when we would have receved it
                         decode_command_LABEL(pCtrl, pFTx);
                         // register command send
@@ -2666,9 +2664,12 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
         len_pl = 0;
         len_msg = 0;
 
+        // the logging behaves differently, depending our mode of operation
+        // if you want to do specific loggin for diagnostic purposes; this is where you might selectively
+        // do logging. Realize that you can do the same with grep in the logfile
         switch (g_fastnet_mode) {
             case BGN_FASTNET_MODE_RW:
-                // in RW mode, do not log any DATA command (except what comes from PILOT devices)
+                // if you want to doein RW mode, do not log any DATA command (except what comes from PILOT devices)
                 switch (pFRx->CMD) {
                     //case BGNET_CMD_01_DATA:
                     //    switch (pFRx->FROM & BGNET_TYPE_MASK) {
@@ -2687,12 +2688,11 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                 switch (pFRx->CMD) {
                     case BGNET_CMD_01_DATA:
                         switch (pFRx->FROM & BGNET_TYPE_MASK) {
-                            case BGNET_TYPE_MUPE:
-                            case BGNET_TYPE_NETACP:
-                            //case BGNET_TYPE_NETQUAD:
+                            case BGNET_TYPE_MUPE_ACP:
+                            case BGNET_TYPE_MUPE_QUAD:
+                            case BGNET_TYPE_MUPE_WIND:
                                 // do not log
                                 break;
-                            case BGNET_TYPE_NETPILOT:
                             default:
                                 log_debug_frame(pFRx);
                                 break;
@@ -2741,8 +2741,8 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
         if (bgnet_checksum_head_check(pFRx) == BGNET_CHECKSUM_OK) {
             // The HEADER is OK, process it. Note that some CMD's do not have a body and in such case, we should skip the body & CS part.
             RxSize = bgnet_sizeof_frame(pFRx); // expected framesize
-            // check if this subframe is adressed TO us and not FROM us
-            if (pFRx->FROM == BGNET_TYPE_MUPE) {
+            // check if this subframe is adressed TO us and not FROM us (any address 0?F is ours)
+            if ((pFRx->FROM & ~BGNET_TYPE_MASK) == (BGNET_TYPE_MUPE_ACP & ~BGNET_TYPE_MASK)) {
                 // do not process this (sub)frame
             } else {
                 // When we receive someting from the network, we register it, regardless whether it has a CS error,
@@ -2783,7 +2783,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                     // this reply gets the PILOT out of the "No PILOT" state
                                     pFTx = (FRAME_H *)&TxBuf[TxSize];
                                     len_pl = makeACPresponseMINI(pCtrl, payload);
-                                    len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_01_DATA, payload, len_pl);
+                                    len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_01_DATA, payload, len_pl);
                                     register_DATA_frame(pCtrl, pFTx);
 
                                     memcpy(pCtrl->CMD[BGNET_CMD_01_DATA].Tx.ucFrame, pFTx, len_msg);
@@ -2846,12 +2846,12 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                 // initialize WIND
                                                 log_debug("Initializing WIND");
                                                 // normal ACP sends only Angle calibration, we send everything
-                                                sendWINDSETUP(pCtrl, pFRx->FROM, BGNET_TYPE_MUPE);
+                                                sendWINDSETUP(pCtrl, pFRx->FROM, BGNET_TYPE_MUPE_ACP);
                                                 pCtrl->DEV[pFRx->FROM].PowerUp_InitDone = 1;
                                                 break;
                                             case (BGNET_TYPE_NETQUAD & BGNET_TYPE_MASK):
                                                 // initialize DEPTH & SPEED
-                                                sendSPEEDSETUP(pCtrl, pFRx->FROM, BGNET_TYPE_MUPE);
+                                                sendSPEEDSETUP(pCtrl, pFRx->FROM, BGNET_TYPE_MUPE_ACP);
                                                 pCtrl->DEV[pFRx->FROM].PowerUp_InitDone = 1;
                                                 break;
                                             case (BGNET_TYPE_NETPILOT & BGNET_TYPE_MASK):
@@ -2866,12 +2866,12 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         payload[1] = BGNET_LOBYTE(pCtrl->BGNET.ACP.ID.value.nLong);
                                                         len_pl = 2;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_0A_POWERUP, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_0A_POWERUP, payload, len_pl);
 
                                                         memcpy(pCtrl->CMD[BGNET_CMD_0A_POWERUP].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_0A_POWERUP].CounterTx, t);
-                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE].Tx.ucFrame, pFTx, len_msg);
-                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE].CounterTx, t);
+                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE_ACP].Tx.ucFrame, pFTx, len_msg);
+                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE_ACP].CounterTx, t);
                                                         TxSize = TxSize + len_msg;
 
                                                         // put it for transmission
@@ -3227,7 +3227,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uW[0] = htons(pCtrl->BGNET.SPEED.SETUP.DMP.value.nLong);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_CE_PILOT_DMPDAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_CE_PILOT_DMPDAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_CE_PILOT_DMPDAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_CE_PILOT_DMPDAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3267,7 +3267,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         encode_channel_double(pCtrl, pCHTx, c, BGN_FMT_08, pCtrl->BGNET.SPEED.SETUP.CAL_FACTOR.value.dValue, 0);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D3_PILOT_AM, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D3_PILOT_AM, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D3_PILOT_AM].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D3_PILOT_AM].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3285,7 +3285,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         encode_channel_double(pCtrl, pCHTx, c, BGN_FMT_01, pCtrl->BGNET.DEPTH.SETUP.CAL.value.dValue, 0);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D3_PILOT_AM, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D3_PILOT_AM, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D3_PILOT_AM].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D3_PILOT_AM].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3370,7 +3370,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         }
                                                         len_pl = 3;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_22_DEPTH_DADAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_22_DEPTH_DADAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_22_DEPTH_DADAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_22_DEPTH_DADAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3383,7 +3383,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         encode_channel_double(pCtrl, pCHTx, c, BGN_FMT_01, pCtrl->BGNET.DEPTH.SETUP.DA_M.value.dValue, 0);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_22_DEPTH_DADAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_22_DEPTH_DADAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_22_DEPTH_DADAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_22_DEPTH_DADAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3412,7 +3412,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         }
                                                         len_pl = 3;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_21_PILOT_WADAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_21_PILOT_WADAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_21_PILOT_WADAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_21_PILOT_WADAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3425,7 +3425,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         encode_channel_double(pCtrl, pCHTx, c, BGN_FMT_01, pCtrl->BGNET.DEPTH.SETUP.SA_M.value.dValue, 0);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_21_PILOT_WADAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_21_PILOT_WADAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_21_PILOT_WADAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_21_PILOT_WADAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3454,7 +3454,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         }
                                                         len_pl = 3;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_20_PILOT_OCDAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_20_PILOT_OCDAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_20_PILOT_OCDAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_20_PILOT_OCDAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3468,7 +3468,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         encode_channel_double(pCtrl, pCHTx, c, BGN_FMT_0D, pCtrl->BGNET.DEPTH.SETUP.ADA_M.value.dValue, 1);
                                                         len_pl = 7;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_20_PILOT_OCDAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_20_PILOT_OCDAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_20_PILOT_OCDAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_20_PILOT_OCDAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3540,7 +3540,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uW[0] = encode_channel_double(pCtrl, pCHTx, c, pCtrl->pCHNDT[c].ucFMT, pCtrl->BGNET.SPEED.SETUP.CAL_FACTOR.value.dValue, 0);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_E9_QUAD_ACAL_DAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_E9_QUAD_ACAL_DAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_E9_QUAD_ACAL_DAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_E9_QUAD_ACAL_DAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3687,7 +3687,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uW[0] = htons(pCtrl->BGNET.ACP.CTS.value.nLong);
                                                         len_pl = 4;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_01_DATA, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_01_DATA, payload, len_pl);
                                                 
                                                         memcpy(pCtrl->CMD[BGNET_CMD_01_DATA].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_01_DATA].CounterTx, t);
@@ -3712,12 +3712,12 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         len_pl = makeACPresponseSTATUSONLY(pCtrl, payload);
                                                         // create frame
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_01_DATA, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_01_DATA, payload, len_pl);
                                                         register_DATA_frame(pCtrl, pFTx);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_01_DATA].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_01_DATA].CounterTx, t);
-                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE].Tx.ucFrame, pFTx, len_msg);
-                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE].CounterTx, t);
+                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE_ACP].Tx.ucFrame, pFTx, len_msg);
+                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE_ACP].CounterTx, t);
                                                         TxSize = TxSize + len_msg;
                                                         break;
                                                     case BGNET_CHN_A7_AP_WPB:
@@ -3741,7 +3741,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         payload[4] = pCtrl->BGNET.ACP.SETUP.DMP.value.nByte; // (0-99)                                                        len_pl = 5;
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_CE_PILOT_DMPDAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_CE_PILOT_DMPDAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_CE_PILOT_DMPDAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_CE_PILOT_DMPDAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3783,7 +3783,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uW[0] = htons(pCtrl->BGNET.PILOT.SPEED.FST.value.nLong);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D3_PILOT_AM, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D3_PILOT_AM, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D3_PILOT_AM].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D3_PILOT_AM].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3804,7 +3804,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         payload[4] = pCtrl->BGNET.ACP.SETUP.FR.value.nByte;
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D4_PILOT_MODE, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D4_PILOT_MODE, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D4_PILOT_MODE].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D4_PILOT_MODE].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3822,7 +3822,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uB[1] = pCtrl->BGNET.ACP.SETUP.SPD.value.nByte;
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D4_PILOT_MODE, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D4_PILOT_MODE, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D4_PILOT_MODE].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D4_PILOT_MODE].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3839,7 +3839,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         payload[4] = pCtrl->BGNET.ACP.COMMIS.BTYPE.value.nByte;
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D4_PILOT_MODE, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D4_PILOT_MODE, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D4_PILOT_MODE].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D4_PILOT_MODE].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3861,7 +3861,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         payload[4] = pCtrl->BGNET.ACP.SETUP.RESP.value.nByte;
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D5_PILOT_RESPDAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D5_PILOT_RESPDAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D5_PILOT_RESPDAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D5_PILOT_RESPDAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3877,7 +3877,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uW[0] = htons(pCtrl->BGNET.PILOT.SPEED.MED.value.nLong);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D5_PILOT_RESPDAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D5_PILOT_RESPDAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D5_PILOT_RESPDAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D5_PILOT_RESPDAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3899,7 +3899,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uW[0] = htons(pCtrl->BGNET.PILOT.SPEED.SLW.value.nLong);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D6_PILOT_SLWDAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D6_PILOT_SLWDAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D6_PILOT_SLWDAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D6_PILOT_SLWDAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3916,7 +3916,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uB[1] = pCtrl->BGNET.ACP.SETUP.WIND_SEL.value.nByte;
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D6_PILOT_SLWDAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D6_PILOT_SLWDAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D6_PILOT_SLWDAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D6_PILOT_SLWDAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3933,7 +3933,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uB[1] = pCtrl->BGNET.ACP.SETUP.JSM.value.nByte;
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_D6_PILOT_SLWDAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_D6_PILOT_SLWDAT, payload, len_pl);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_D6_PILOT_SLWDAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_D6_PILOT_SLWDAT].CounterTx, t);
                                                         memcpy(pCtrl->DEV[pFRx->FROM].Tx.ucFrame, pFTx, len_msg);
@@ -3996,12 +3996,12 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         len_pl = makeACPresponseSTATUSONLY(pCtrl, payload);
 
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_01_DATA, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_01_DATA, payload, len_pl);
                                                         register_DATA_frame(pCtrl, pFTx);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_01_DATA].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_01_DATA].CounterTx, t);
-                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE].Tx.ucFrame, pFTx, len_msg);
-                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE].CounterTx, t);
+                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE_ACP].Tx.ucFrame, pFTx, len_msg);
+                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE_ACP].CounterTx, t);
                                                         TxSize = TxSize + len_msg;
                                                         break;
                                                     // set the AUTO/STBY & MODE
@@ -4093,13 +4093,13 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         // make DATA command (to ALL, so also other PILOT units, if present, receive it)
                                                         len_pl = makeACPresponseSTATUSONLY(pCtrl, payload);
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_01_DATA, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_01_DATA, payload, len_pl);
                                                         register_DATA_frame(pCtrl, pFTx);
                                                 
                                                         memcpy(pCtrl->CMD[BGNET_CMD_01_DATA].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_01_DATA].CounterTx, t);
-                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE].Tx.ucFrame, pFTx, len_msg);
-                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE].CounterTx, t);
+                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE_ACP].Tx.ucFrame, pFTx, len_msg);
+                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE_ACP].CounterTx, t);
                                                         TxSize = TxSize + len_msg;
                                                         break;
                                                     // set the RDP (Rudder Drive Port) value and store it
@@ -4191,12 +4191,12 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         // make DATA command (to ALL, so also other PILOT units, if present, receive it)
                                                         len_pl = makeACPresponseSTATUSONLY(pCtrl, payload);
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_01_DATA, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_01_DATA, payload, len_pl);
                                                         register_DATA_frame(pCtrl, pFTx);
                                                         memcpy(pCtrl->CMD[BGNET_CMD_01_DATA].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_01_DATA].CounterTx, t);
-                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE].Tx.ucFrame, pFTx, len_msg);
-                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE].CounterTx, t);
+                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE_ACP].Tx.ucFrame, pFTx, len_msg);
+                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE_ACP].CounterTx, t);
                                                         TxSize = TxSize + len_msg;
 
                                                         break;
@@ -4266,12 +4266,12 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         // make DATA command (to ALL, so also other PILOT units, if present, receive it)
                                                         len_pl = makeACPresponseSTATUSONLY(pCtrl, payload);
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_01_DATA, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_01_DATA, payload, len_pl);
                                                         register_DATA_frame(pCtrl, pFTx);                                                
                                                         memcpy(pCtrl->CMD[BGNET_CMD_01_DATA].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_01_DATA].CounterTx, t);
-                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE].Tx.ucFrame, pFTx, len_msg);
-                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE].CounterTx, t);
+                                                        memcpy(pCtrl->DEV[BGNET_TYPE_MUPE_ACP].Tx.ucFrame, pFTx, len_msg);
+                                                        CounterUp(&pCtrl->DEV[BGNET_TYPE_MUPE_ACP].CounterTx, t);
                                                         TxSize = TxSize + len_msg;
                                                                                                                        
                                                         break;
@@ -4466,7 +4466,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uW[0] = htons(pCtrl->BGNET.ACP.SETUP.WA_MIN.value.nLong);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_21_PILOT_WADAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_21_PILOT_WADAT, payload, len_pl);
                                                 
                                                         memcpy(pCtrl->CMD[BGNET_CMD_21_PILOT_WADAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_21_PILOT_WADAT].CounterTx, t);
@@ -4493,7 +4493,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                         pCHTx->s.cv.uW[0] = htons(pCtrl->BGNET.ACP.SETUP.OC_DEG.value.nLong);
                                                         len_pl = 5;
                                                         pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_20_PILOT_OCDAT, payload, len_pl);
+                                                        len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_20_PILOT_OCDAT, payload, len_pl);
                                                 
                                                         memcpy(pCtrl->CMD[BGNET_CMD_20_PILOT_OCDAT].Tx.ucFrame, pFTx, len_msg);
                                                         CounterUp(&pCtrl->CMD[BGNET_CMD_20_PILOT_OCDAT].CounterTx, t);
@@ -4529,7 +4529,7 @@ size_t bgnet_decode_frame(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t len) 
                                                 payload[BGNET_FRAME_ACKSEQ] = pFRx->payload[BGNET_FRAME_ACKSEQ];
                                                 len_pl = 1;
                                                 pFTx = (FRAME_H *)&TxBuf[TxSize];
-                                                len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE, BGNET_CMD_ACK, payload, len_pl);
+                                                len_msg = bgnet_encode_frame(pFTx, pFRx->FROM, BGNET_TYPE_MUPE_ACP, BGNET_CMD_ACK, payload, len_pl);
 
                                                 memcpy(pCtrl->CMD[BGNET_CMD_ACK].Tx.ucFrame, pFTx, len_msg);
                                                 CounterUp(&pCtrl->CMD[BGNET_CMD_ACK].CounterTx, t);

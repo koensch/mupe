@@ -262,6 +262,8 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
     cJSON *test      = cJSON_GetObjectItem(root, "test");      // for testing purposes
     cJSON *reset     = cJSON_GetObjectItem(root, "reset");     // performs a software reset of the service (clear & initilalize memory structures)
     cJSON *log       = cJSON_GetObjectItem(root, "log");       // set log level (none, error, warn, info, debug)
+    // NETWORK TIME information
+    cJSON *datetime  = cJSON_GetObjectItem(root, "datetime");  // datetime, format 1999-12-31 23:59:59
     // GPS information
     cJSON *latitude  = cJSON_GetObjectItem(root, "latitude");  // lattitude +=North of equator, -=South of equator
     cJSON *longitude = cJSON_GetObjectItem(root, "longitude"); // longitude +=East of prime meridian, -=West of prime meridian
@@ -336,10 +338,26 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
         pthread_mutex_unlock(&g_data_mutex);
     }
 
+    // datetime information
+
+    // curl --data "{\"datetime\":\"1999-12-31 23:59:59\"}" http://localhost:8080/api/update
+    if (datetime) {
+        struct tm tm_val = {0};
+        if (strptime(datetime->valuestring, BGNET_DATETIME_FMT, &tm_val) == NULL) {
+            // parse failed
+        } else {
+            pthread_mutex_lock(&g_data_mutex);
+            g_n2kdata.boat.time.value.tTime = mktime(&tm_val);
+            g_n2kdata.boat.time.source = BGN_SOURCE_API;
+            CounterUp(&g_n2kdata.boat.time.Counter, t);
+            pthread_mutex_unlock(&g_data_mutex);
+        }
+    } 
+
     // position information, usually from GPS
 
     if (latitude) {
-        pthread_mutex_lock(&g_data_mutex); 
+        pthread_mutex_lock(&g_data_mutex);
         g_n2kdata.pos.lat.value.dValue = latitude->valuedouble;
         g_n2kdata.pos.lat.source = BGN_SOURCE_API;
         CounterUp(&g_n2kdata.pos.lat.Counter, t);
@@ -726,7 +744,7 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
             case 2:
             case 1:
                 payload[0] = lights->valueint;
-                len_msg = bgnet_encode_frame(&FTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE, BGNET_CMD_C9_BACKLIGHT, payload, 1);
+                len_msg = bgnet_encode_frame(&FTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_C9_BACKLIGHT, payload, 1);
                 // register command send
                 memcpy(pCtrl->CMD[BGNET_CMD_C9_BACKLIGHT].Tx.ucFrame, &FTx, len_msg);
                 CounterUp(&pCtrl->CMD[BGNET_CMD_C9_BACKLIGHT].CounterTx, t);
@@ -785,11 +803,20 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
     // enable (50-5F) the transmission of navigation channels with the source address of the PILOT
     // disable the transmission by entering and other number than a valid PILOT addres
     if (nav) {
+        uint16_t bTmp;
         pthread_mutex_lock(&g_data_mutex); 
         if (strlen(nav->valuestring) == 2) {
-            pCtrl->BGNET.PILOT.ucNAV_SIM = ((hex2bin(nav->valuestring[0]) & 0x0F) << 4) | (hex2bin(nav->valuestring[1]) & 0x0F);
-        } else {
-            pCtrl->BGNET.PILOT.ucNAV_SIM = 0x00;
+            bTmp = BGNET_BYTES2WORD(nav->valuestring[0], nav->valuestring[1]);
+            switch (bTmp) {
+                case BGNET_TYPE_NETPILOT:
+                    // enable
+                    pCtrl->BGNET.PILOT.ucNAV_SIM = bTmp;
+                    break;
+                default:
+                    // disable
+                    pCtrl->BGNET.PILOT.ucNAV_SIM = 0x00;
+                    break;
+            }
         }
         pthread_mutex_unlock(&g_data_mutex);
     }
@@ -883,22 +910,22 @@ static char* html_head(BGNET_CTRL *pCtrl, char *Buffer, size_t MaxBuf) {
         "Content-Type: text/html\r\n\r\n"
         "<!DOCTYPE html>\r\n"
         "<html>\r\n"
-        "<head>\r\n"
-            "<meta name=\"format-detection\" content=\"telephone=no\" >\r\n"
+            "<head>\r\n"
+            "<meta name = \"viewport\" content=\"width = device-width, initial-scale=1.0\" />\r\n"
+            "<meta name = \"format-detection\" content = \"telephone=no\" />\r\n"
             "%s"
             "<style>\r\n"
-            "body, table, th, td {font-family: Verdana; font-size: 10px}\r\n"
-            "h1 {font-family: Verdana; font-size: 17px; margin-left: 20px;}\r\n"
-            "h2 {font-family: Verdana; font-size: 15px; margin-left: 20px;}\r\n"
-            "h3 {font-family: Verdana; font-size: 13px; margin-left: 20px;}\r\n"
-            "table {border-collapse: collapse; width: 100%%; margin: 3px auto;}\r\n" // note: to prevent printf processing confusion, use %%
-            "th, td {border:2px solid gray; padding: 3px; text-align: left;}\r\n"
-            ".no-tel-detect {pointer-events: none; text-decoration: none; color: inherit;}\r\n"
+                "body, table, th, td {font-family: Verdana; font-size: 10px}\r\n"
+                "h1 {font-family: Verdana; font-size: 17px; margin-left: 20px;}\r\n"
+                "h2 {font-family: Verdana; font-size: 15px; margin-left: 20px;}\r\n"
+                "h3 {font-family: Verdana; font-size: 13px; margin-left: 20px;}\r\n"
+                "table {border-collapse: collapse; margin: 3px auto;}\r\n"
+                "th, td {border:2px solid gray; padding: 3px; text-align: left;}\r\n"
             "</style>\r\n"
             "<title>%s</title>\r\n"
             "<link rel='shortcut icon' href='#' />\r\n"
             "</head>\r\n"
-        "<body>\r\n";
+            "<body>\r\n";
     char *cMeta = "<meta http-equiv=\"refresh\" content=\"%d\">\r\n";
 
     if (pCtrl->pCfg->webserver.web_autorefresh < 0) {
@@ -924,12 +951,12 @@ static char* html_title(char *Buffer, size_t MaxBuf) {
     const char *cTitle =
         "<table><tr><th><a href='http://localhost:8080/'>Home</a></th><th><a href='http://localhost:8080/bgnet/'>Statistics Report</a></th><th>%s</th></tr></table>"
         "<h1>%s</h1>\r\n";
-    char asciibuffer[256];
+    char asciibuffer[BGNET_DATETIME_FMT_SIZE];
     time_t t;
     struct tm* tm_info;
     time (&t);
     tm_info = localtime(&t);
-    strftime(asciibuffer, sizeof(asciibuffer), BGNET_TIME_FMT, tm_info);
+    strftime(asciibuffer, BGNET_DATETIME_FMT_SIZE, BGNET_DATETIME_FMT, tm_info);
     snprintf(Buffer, MaxBuf, cTitle, asciibuffer, ApplicationName);
     return(Buffer);
 }
@@ -975,8 +1002,8 @@ static char* html_interface_row(char *Buffer, BGNET_CTRL *pCtrl) {
                                             pCtrl->pCfg->fastnet.mode,
                                             pCtrl->pCfg->fastnet.protocol,
                                             (pCtrl->BGNET.SERVICE.PILOTWD.value.nLong>0?"<text style='color:green;'><b>OK</b></text>":"<text style='color:red;'><b>FLUNK</b></text>"),
-                                            BGNET_TYPE_MUPE,
-                                            pCtrl->pDEVDT[bgnet_deviceindex(pCtrl, BGNET_TYPE_MUPE)].sProdName
+                                            BGNET_TYPE_MUPE_ACP,
+                                            pCtrl->pDEVDT[bgnet_deviceindex(pCtrl, BGNET_TYPE_MUPE_ACP)].sProdName
                                         );
     strcpy(Buffer, cLine);
     if (pCtrl->pCfg->nmea0183.port1.enable == BGNET_NMEA0183_OFF) {
@@ -1091,9 +1118,9 @@ static char* html_ACP_top(char *Buffer) {
 static char* html_ACP_row(char *Buffer, BGNET_CTRL *pCtrl) {
     char cLine[512];
     char cSource[32];
-    time_t t;
+    time_t t, tR;
     struct tm * ptmInfo;
-    char asciibuffer[256];
+    char asciibuffer[BGNET_DATETIME_FMT_SIZE];
     // some variables have different datatypes, so we use different format specifiers
     const char *cACPRowSSDSS = "<tr><td>%s</td><td>%s</td><td>%d</td><td>%d</td><td>%s</td><td>%s</td></tr>\r\n";
     const char *cACPRowSSDSD = "<tr><td>%s</td><td>%s</td><td>%d</td><td>%d</td><td>%s</td><td>%d</td></tr>\r\n";
@@ -1109,18 +1136,20 @@ static char* html_ACP_row(char *Buffer, BGNET_CTRL *pCtrl) {
     snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "CFG: AutoRefresh", "Client Page Refresh [-1=None, 0-30 seconds]", 0, 0, strSource(cSource, BGN_SOURCE_BLANK), pCtrl->pCfg->webserver.web_autorefresh);
     strcat(Buffer, cLine);
 
-    ptmInfo = localtime (&pCtrl->BGNET.tTimestamp);
-    strftime(asciibuffer, sizeof(asciibuffer), BGNET_TIME_FMT, ptmInfo);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "ACP: Running since", "Timestamp (set once at startup)", 1, t-pCtrl->BGNET.tTimestamp, strSource(cSource, BGN_SOURCE_ACP), asciibuffer);
+    ptmInfo = gmtime (&pCtrl->BGNET.tTimestamp);
+    strftime(asciibuffer, sizeof(asciibuffer), BGNET_DATETIME_FMT, ptmInfo);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "ACP: Running since [UTC]", "Timestamp (set once at startup)", 1, t-pCtrl->BGNET.tTimestamp, strSource(cSource, BGN_SOURCE_ACP), asciibuffer);
     strcat(Buffer, cLine);
-    ptmInfo = localtime (&pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
-    strftime(asciibuffer, sizeof(asciibuffer), BGNET_TIME_FMT, ptmInfo);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "ACP: System Time", "Timestamp (set every scan)", pCtrl->BGNET.SERVICE.SystemTime.Counter.iCounter, t-pCtrl->BGNET.SERVICE.SystemTime.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.SERVICE.SystemTime.source), asciibuffer);
+    ptmInfo = gmtime (&pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+    strftime(asciibuffer, sizeof(asciibuffer), BGNET_DATETIME_FMT, ptmInfo);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "ACP: System Time [UTC]", "Timestamp (set every scan)", pCtrl->BGNET.SERVICE.SystemTime.Counter.iCounter, t-pCtrl->BGNET.SERVICE.SystemTime.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.SERVICE.SystemTime.source), asciibuffer);
     strcat(Buffer, cLine);
-    ptmInfo = localtime (&pCtrl->BGNET.SERVICE.NetworkTime.value.tTime);
-    strftime(asciibuffer, sizeof(asciibuffer), BGNET_TIME_FMT, ptmInfo);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "ACP: Network Time", "Timestamp (received via NMEA 2000, API or SignalK)", pCtrl->BGNET.SERVICE.NetworkTime.Counter.iCounter, t-pCtrl->BGNET.SERVICE.NetworkTime.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.SERVICE.NetworkTime.source), asciibuffer);
+    tR = pCtrl->BGNET.SERVICE.SystemTime.value.tTime - pCtrl->BGNET.tTimestamp;
+    ptmInfo = gmtime (&tR);
+    strftime(asciibuffer, sizeof(asciibuffer), BGNET_RUNTIME_FMT, ptmInfo);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "ACP: Run Time", "Running Time (since startup)", 0, 0, strSource(cSource, BGN_SOURCE_ACP), asciibuffer);
     strcat(Buffer, cLine);
+
     snprintf(cLine, sizeof(cLine), cACPRowSSDSX, "ACP: ID", "ACP Firmware ID (send at POWERUP)", pCtrl->BGNET.ACP.ID.Counter.iCounter, t-pCtrl->BGNET.ACP.ID.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.ID.source), pCtrl->BGNET.ACP.ID.value.nLong);
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP: WATCHDOG", "Countdown by timer, reset by PILOT 'HELLO' command", pCtrl->BGNET.SERVICE.PILOTWD.Counter.iCounter, t-pCtrl->BGNET.SERVICE.PILOTWD.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.SERVICE.PILOTWD.source), pCtrl->BGNET.SERVICE.PILOTWD.value.nLong);
@@ -1158,11 +1187,11 @@ static char* html_ACP_row(char *Buffer, BGNET_CTRL *pCtrl) {
 
     snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: BTYPE", "Boat Type (1=Sail, 2=Power/Plane, 3=Power/Displacement)", pCtrl->BGNET.ACP.COMMIS.BTYPE.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.BTYPE.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.BTYPE.source), pCtrl->BGNET.ACP.COMMIS.BTYPE.value.nByte);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: RDP", "Rudder Drive Port, endstop", pCtrl->BGNET.ACP.COMMIS.RDP.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.RDP.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.RDP.source), pCtrl->BGNET.ACP.COMMIS.RDP.value.nLong);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: RDP", "Rudder Drive Port (endstop)", pCtrl->BGNET.ACP.COMMIS.RDP.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.RDP.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.RDP.source), pCtrl->BGNET.ACP.COMMIS.RDP.value.nLong);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: RDS", "Rudder Drive Starboard, endstop", pCtrl->BGNET.ACP.COMMIS.RDS.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.RDS.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.RDS.source), pCtrl->BGNET.ACP.COMMIS.RDS.value.nLong);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: RDS", "Rudder Drive Starboard (endstop)", pCtrl->BGNET.ACP.COMMIS.RDS.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.RDS.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.RDS.source), pCtrl->BGNET.ACP.COMMIS.RDS.value.nLong);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: RDM", "Rudder Drive Port, midpoint", pCtrl->BGNET.ACP.COMMIS.RDM.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.RDM.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.RDM.source), pCtrl->BGNET.ACP.COMMIS.RDM.value.nLong);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: RDM", "Rudder Drive Midpoint", pCtrl->BGNET.ACP.COMMIS.RDM.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.RDM.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.RDM.source), pCtrl->BGNET.ACP.COMMIS.RDM.value.nLong);
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: DTYPE", "Drive Type", pCtrl->BGNET.ACP.COMMIS.DTYPE.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.DTYPE.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.DTYPE.source), pCtrl->BGNET.ACP.COMMIS.DTYPE.value.nByte);
     strcat(Buffer, cLine);
@@ -1184,7 +1213,7 @@ static char* html_ACP_row(char *Buffer, BGNET_CTRL *pCtrl) {
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: SC", "Speed Calibration [Hz/KT]", pCtrl->BGNET.ACP.COMMIS.SC.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.SC.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.SC.source), pCtrl->BGNET.ACP.COMMIS.SC.value.nLong);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: POWER", "Power Steer Mode, backup for manual steering", pCtrl->BGNET.ACP.COMMIS.POWER.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.POWER.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.POWER.source), pCtrl->BGNET.ACP.COMMIS.POWER.value.nByte);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "ACP/COMMIS: POWER", "Power Steer Mode (backup for manual steering)", pCtrl->BGNET.ACP.COMMIS.POWER.Counter.iCounter, t-pCtrl->BGNET.ACP.COMMIS.POWER.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.ACP.COMMIS.POWER.source), pCtrl->BGNET.ACP.COMMIS.POWER.value.nByte);
     strcat(Buffer, cLine);
 
     snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "NETWORK", "Backlight [0=OFF, 3=HIGH, 2=MEDIUM, 1=LOW]", pCtrl->BGNET.NETWORK.BackLight.Counter.iCounter, t-pCtrl->BGNET.NETWORK.BackLight.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.NETWORK.BackLight.source), pCtrl->BGNET.NETWORK.BackLight.value.nByte);
@@ -1341,9 +1370,9 @@ static char* html_ACP_end(char *Buffer) {
 
 static char* html_NMEA_top(char *Buffer) {
     const char *cNMEATop =
-        "<h3>SignalK/NMEA variables</h3>"
+        "<h3>API/SignalK/NMEA variables</h3>"
         "<table>\r\n"
-        "<tr><th rowspan='2'>Parameter</th><th rowspan='2'>Nomenclature</th><th rowspan='2'>From NMEA 2000<br>PGN</th><th rowspan='2'>NMEA 0183 to PILOT<br>Sentence</th><th colspan='4'>Display</th></tr>\r\n"
+        "<tr><th rowspan='2'>Parameter</th><th rowspan='2'>Nomenclature</th><th rowspan='2'>NMEA 2000 PGN</th><th rowspan='2'>NMEA 0183 sentence<br>(retransmit to PILOT)</th><th colspan='4'>Display</th></tr>\r\n"
         "<tr><th>Count</th><th>Sec</th><th>Source</th><th>Value</th></tr>\r\n";
     strcpy(Buffer, cNMEATop);
     return(Buffer);
@@ -1363,53 +1392,53 @@ static char* html_NMEA_row(char *Buffer) {
 
 
     struct tm *ptmInfo;
-    char asciibuffer[BGNET_TIME_FMT_SIZE];
+    char asciibuffer[BGNET_DATETIME_FMT_SIZE];
     ptmInfo = localtime(&g_n2kdata.boat.time.value.tTime);
-    strftime(asciibuffer, sizeof(asciibuffer), BGNET_TIME_FMT, ptmInfo);
-    snprintf(cLine, sizeof(cLine), cNMEARowS, "NETWORK TIME", "Timestamp", "126992", "-", g_n2kdata.boat.time.Counter.iCounter, (t - g_n2kdata.boat.time.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.time.source), asciibuffer);
+    strftime(asciibuffer, BGNET_DATETIME_FMT_SIZE, BGNET_DATETIME_FMT, ptmInfo);
+    snprintf(cLine, sizeof(cLine), cNMEARowS, "NETWORK TIME", "Timestamp", "0x1F010", "-", g_n2kdata.boat.time.Counter.iCounter, (t - g_n2kdata.boat.time.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.time.source), asciibuffer);
     strcat(Buffer, cLine);
 
-    snprintf(cLine, sizeof(cLine), cNMEARowD6, "LATITUDE", "DD.MMMMMM North or South of the equator [+90/-90 Deg]", "129029, 129025", "-", g_n2kdata.pos.lat.Counter.iCounter, (t - g_n2kdata.pos.lat.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.lat.source), g_n2kdata.pos.lat.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD6, "LATITUDE", "DD.MMMMMM North/+ or South/- of the equator [0-90 Deg]", "0x1F805, 0x1F801", "-", g_n2kdata.pos.lat.Counter.iCounter, (t - g_n2kdata.pos.lat.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.lat.source), g_n2kdata.pos.lat.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD6, "LONGITUDE", "DDD.MMMMMM East or West of the prime meridian [+180/-180 Deg]", "129029, 129025", "-", g_n2kdata.pos.lon.Counter.iCounter, (t - g_n2kdata.pos.lon.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.lon.source), g_n2kdata.pos.lon.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD6, "LONGITUDE", "DDD.MMMMMM East/+ or West/- of the prime meridian [0-180 Deg]", "0x1F805, 0x1F801", "-", g_n2kdata.pos.lon.Counter.iCounter, (t - g_n2kdata.pos.lon.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.lon.source), g_n2kdata.pos.lon.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "ALTITUDE", "Distance above 'Mean Sea Level' [M]", "129029", "-", g_n2kdata.pos.alt.Counter.iCounter, (t - g_n2kdata.pos.alt.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.alt.source), g_n2kdata.pos.alt.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "ALTITUDE", "Distance above 'Mean Sea Level' [M]", "0x1F805", "-", g_n2kdata.pos.alt.Counter.iCounter, (t - g_n2kdata.pos.alt.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.alt.source), g_n2kdata.pos.alt.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "COG", "Course Over Ground [0-359 DegT]", "129026", "-", g_n2kdata.pos.cog.Counter.iCounter, (t - g_n2kdata.pos.cog.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.cog.source), g_n2kdata.pos.cog.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "COG", "Course Over Ground [0-359 DegT]", "0x1F802", "-", g_n2kdata.pos.cog.Counter.iCounter, (t - g_n2kdata.pos.cog.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.cog.source), g_n2kdata.pos.cog.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "SOG", "Speed Over Ground [KT]", "129026", "VTG", g_n2kdata.pos.sog.Counter.iCounter, (t - g_n2kdata.pos.sog.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.sog.source), g_n2kdata.pos.sog.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "SOG", "Speed Over Ground [KT]", "0x1F802", "VTG", g_n2kdata.pos.sog.Counter.iCounter, (t - g_n2kdata.pos.sog.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.sog.source), g_n2kdata.pos.sog.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "XTE", "Cross Track Error (+/Steer LEFT, -/Steer RIGHT [NM]", "129283", "APA, APB, RMB, XTE", g_n2kdata.pos.xte.Counter.iCounter, (t - g_n2kdata.pos.xte.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.xte.source), g_n2kdata.pos.xte.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "XTE", "Cross Track Error (Steer LEFT/+, Steer RIGHT/- [NM]", "0x1F903", "APA, APB, RMB, XTE", g_n2kdata.pos.xte.Counter.iCounter, (t - g_n2kdata.pos.xte.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.xte.source), g_n2kdata.pos.xte.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowS,  "WPOID", "Waypoint Origin ID [max 11 characters]", "129284", "-", g_n2kdata.pos.wpoid.Counter.iCounter, (t - g_n2kdata.pos.wpoid.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpoid.source), g_n2kdata.pos.wpoid.value.cString);
+    snprintf(cLine, sizeof(cLine), cNMEARowS,  "WPOID", "Waypoint Origin ID [<12 characters]", "0x1F904", "-", g_n2kdata.pos.wpoid.Counter.iCounter, (t - g_n2kdata.pos.wpoid.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpoid.source), g_n2kdata.pos.wpoid.value.cString);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowS,  "WPDID", "Waypoint Destination ID [max 11 characters]", "129284", "APA, APB, BWC, BWR, RMB", g_n2kdata.pos.wpdid.Counter.iCounter, (t - g_n2kdata.pos.wpdid.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpdid.source), g_n2kdata.pos.wpdid.value.cString);
+    snprintf(cLine, sizeof(cLine), cNMEARowS,  "WPDID", "Waypoint Destination ID [<12 characters]", "0x1F904", "APA, APB, BWC, BWR, RMB", g_n2kdata.pos.wpdid.Counter.iCounter, (t - g_n2kdata.pos.wpdid.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpdid.source), g_n2kdata.pos.wpdid.value.cString);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "WPB", "Waypoint Bearing (from current position) [DegT]", "129284", "APA, APB, BWC, BWR, RMB", g_n2kdata.pos.wpb.Counter.iCounter, (t - g_n2kdata.pos.wpb.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpb.source), g_n2kdata.pos.wpb.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "WPB", "Waypoint Bearing (from current position) [DegT]", "0x1F904", "APA, APB, BWC, BWR, RMB", g_n2kdata.pos.wpb.Counter.iCounter, (t - g_n2kdata.pos.wpb.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpb.source), g_n2kdata.pos.wpb.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "WPD", "Waypoint Distance (from current position) [NM] ", "129284", "BWC, BWR, RMB", g_n2kdata.pos.wpd.Counter.iCounter, (t - g_n2kdata.pos.wpd.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpd.source), g_n2kdata.pos.wpd.value.dValue);
-    strcat(Buffer, cLine);
-
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "AWS", "Appearent Wind Speed [KT]", "130306", "-", g_n2kdata.wind.aws.Counter.iCounter, (t - g_n2kdata.wind.aws.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.aws.source), g_n2kdata.wind.aws.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "AWA", "Appearent Wind Angle [Deg]", "130306", "-", g_n2kdata.wind.awa.Counter.iCounter, (t - g_n2kdata.wind.awa.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.awa.source), g_n2kdata.wind.awa.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "TWS", "True Wind Speed [KT]", "130306", "-", g_n2kdata.wind.tws.Counter.iCounter, (t - g_n2kdata.wind.tws.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.tws.source), g_n2kdata.wind.tws.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "TWA", "True Wind Angle [Deg]", "130306", "-", g_n2kdata.wind.twa.Counter.iCounter, (t - g_n2kdata.wind.twa.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.twa.source), g_n2kdata.wind.twa.value.dValue);
-    strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "AIRTEMP", "Air Temperature [K]", "130316", "-", g_n2kdata.wind.airtemp.Counter.iCounter, (t - g_n2kdata.wind.airtemp.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.airtemp.source), g_n2kdata.wind.airtemp.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "WPD", "Waypoint Distance (from current position) [NM] ", "0x1F904", "BWC, BWR, RMB", g_n2kdata.pos.wpd.Counter.iCounter, (t - g_n2kdata.pos.wpd.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.wpd.source), g_n2kdata.pos.wpd.value.dValue);
     strcat(Buffer, cLine);
 
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "STW", "Speed Through Water (speedsensor) [KT]", "128259", "-", g_n2kdata.boat.stw.Counter.iCounter, (t - g_n2kdata.boat.stw.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.stw.source), g_n2kdata.boat.stw.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "AWS", "Appearent Wind Speed [KT]", "0x1FD02", "-", g_n2kdata.wind.aws.Counter.iCounter, (t - g_n2kdata.wind.aws.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.aws.source), g_n2kdata.wind.aws.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "DEPTH", "Water depth (corrected for the sensor depth) [M]", "128267", "-", g_n2kdata.boat.depth.Counter.iCounter, (t - g_n2kdata.boat.depth.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.depth.source), g_n2kdata.boat.depth.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "AWA", "Appearent Wind Angle [Deg]", "0x1FD02", "-", g_n2kdata.wind.awa.Counter.iCounter, (t - g_n2kdata.wind.awa.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.awa.source), g_n2kdata.wind.awa.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "SEATEMP", "Sea Temperature [K]", "130316", "-", g_n2kdata.boat.seatemp.Counter.iCounter, (t - g_n2kdata.boat.seatemp.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.seatemp.source), g_n2kdata.boat.seatemp.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "TWS", "True Wind Speed [KT]", "0x1FD02", "-", g_n2kdata.wind.tws.Counter.iCounter, (t - g_n2kdata.wind.tws.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.tws.source), g_n2kdata.wind.tws.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "RUDDER", "Rudder position (-/LEFT turn, +/RIGHT turn) [radian]", "127245", "-", g_n2kdata.boat.rudderpos.Counter.iCounter, (t - g_n2kdata.boat.rudderpos.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.rudderpos.source), g_n2kdata.boat.rudderpos.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "TWA", "True Wind Angle [Deg]", "0x1FD02", "-", g_n2kdata.wind.twa.Counter.iCounter, (t - g_n2kdata.wind.twa.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.twa.source), g_n2kdata.wind.twa.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "COMPASS", "Compass reading [0-359 DegM]", "127250", "-", g_n2kdata.boat.compass.Counter.iCounter, (t - g_n2kdata.boat.compass.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.compass.source), g_n2kdata.boat.compass.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "AIRTEMP", "Air Temperature [K]", "0x1FD0C", "-", g_n2kdata.wind.airtemp.Counter.iCounter, (t - g_n2kdata.wind.airtemp.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.airtemp.source), g_n2kdata.wind.airtemp.value.dValue);
+    strcat(Buffer, cLine);
+
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "STW", "Speed Through Water (speedsensor) [KT]", "0x1F503", "-", g_n2kdata.boat.stw.Counter.iCounter, (t - g_n2kdata.boat.stw.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.stw.source), g_n2kdata.boat.stw.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "DEPTH", "Water Depth (corrected for the sensor depth) [M]", "0x1F50B", "-", g_n2kdata.boat.depth.Counter.iCounter, (t - g_n2kdata.boat.depth.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.depth.source), g_n2kdata.boat.depth.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "SEATEMP", "Sea Temperature [K]", "0x1FD0C", "-", g_n2kdata.boat.seatemp.Counter.iCounter, (t - g_n2kdata.boat.seatemp.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.seatemp.source), g_n2kdata.boat.seatemp.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "RUDDER", "Rudder position (LEFT turn/-, RIGHT turn/+) [rad]", "0x1F10D", "-", g_n2kdata.boat.rudderpos.Counter.iCounter, (t - g_n2kdata.boat.rudderpos.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.rudderpos.source), g_n2kdata.boat.rudderpos.value.dValue);
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "COMPASS", "Compass [0-359 DegM]", "0x1F112", "-", g_n2kdata.boat.compass.Counter.iCounter, (t - g_n2kdata.boat.compass.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.compass.source), g_n2kdata.boat.compass.value.dValue);
     strcat(Buffer, cLine);
 
     return(Buffer);
@@ -1424,7 +1453,7 @@ static char* html_NMEA_end(char *Buffer) {
 static char* html_command_top(char *Buffer) {
     const char *cDevTop =
         "<h3>Commands</h3>\r\n"
-        "<table style='width:100%'>\r\n"
+        "<table>\r\n"
         "<tr><th colspan='2'>Command</th><th colspan='3'>Rx (input FROM node)</th><th colspan='3'>Tx (output TO node)</th></tr>\r\n"
         "<tr><th>ID</th><th>Label</th><th>Count</th><th>Sec</th><th>LastRaw</th><th>Count</th><th>Sec</th><th>LastRaw</th></tr>\r\n";
     strcpy(Buffer, cDevTop);
@@ -1474,10 +1503,10 @@ static char* html_channel_top(char *Buffer, BGNET_CTRL *pCtrl) {
         "<h3>Channel Information</h3>\r\n"
         "<table>\r\n"
         "<tr><th colspan='3'>Channel</th>"
-            "<th colspan='5'>Command 0x01/%s [Tx/Rx]</th>"
-            "<th colspan='4'>Command 0x02/%s [Rx]</th>"
-            "<th colspan='3'>Command 0x06/%s [Rx]</th>"
-            "<th colspan='7'>Various Commands/BUTTONS, ALARMS, RESETS [Tx/Rx]</th>"
+            "<th colspan='5'>Command 0x01<br>%s [Tx/Rx]</th>"
+            "<th colspan='4'>Command 0x02<br>%s [Rx]</th>"
+            "<th colspan='3'>Command 0x06<br>%s [Rx]</th>"
+            "<th colspan='7'>Various Commands<br>BUTTONS, ALARMS, RESETS [Tx/Rx]</th>"
             "</tr>\r\n"
         "<tr><th>ID</th><th>Label</th><th>Source</th>"
             "<th>Count</th><th>Sec</th><th>LastRaw</th><th>Node</th><th>Display</th>"
@@ -1600,7 +1629,7 @@ static char* html_channel_end(char *Buffer) {
 
 static void handle_root_html(int client_fd, BGNET_CTRL *pCtrl)
 {
-    char htmlbuffer[1024], workbuffer[1024];
+    char htmlbuffer[4096], workbuffer[4096];
 
     strcpy(htmlbuffer, ""); // initialize the empty buffer
 

@@ -195,7 +195,10 @@ typedef struct {        // for the FRAME header we use a pointer and respect the
 #define BGNET_TYPE_NAV                  0xB0 // used by NAV/GPS? (unconfirmed)
 #define BGNET_TYPE_TACK                 0xD0 // used by TACK? (unconfirmed)
 #define BGNET_TYPE_ALL                  0xFF // used for broadcast (to ALL)
-#define BGNET_TYPE_MUPE                 0x1F // used by mupe application
+
+#define BGNET_TYPE_MUPE_ACP             0x1F // used by mupe application
+#define BGNET_TYPE_MUPE_QUAD            0x3F // used by mupe application
+#define BGNET_TYPE_MUPE_WIND            0x7F // used by mupe application
 
 #define BGNET_COMMAND_MAX               0x0100 // 0x00-0xFF, both included
 #define BGNET_COMMAND_INIT              0x00
@@ -577,10 +580,10 @@ typedef struct {
     char cLabel[64];
 } BGNET_FMTDT;
 
-// 16 NETWORK devices exist
-// add 1 for index 0 = unidentified
+// 16 NETWORK device types (0x1N-0xEN) exist (=14, 0xFF is used as broadcast)
+// add 1 for index 0 = unidentified (address 0x00 seems a 'catch all' for ACP, used by PILOT)
 // add 1 because DATA sometimes is 0x60, sometimes 0xD4
-#define BGNET_TYPE_MAX            (16+1+1+1)
+#define BGNET_TYPE_MAX            (16+1+1)
 // Device Definition Table
 typedef struct {
     char sProdName[BGNET_CMD_LABEL_MAX];
@@ -751,11 +754,10 @@ typedef struct {
 
     // parameters, we need to manage our service
     struct {
-        NMEA2K_VALUE SystemTime;           // system time (our computer time)
-        NMEA2K_VALUE NetworkTime;          // network time
+        NMEA2K_VALUE SystemTime;    // system time (our computer time)
 #define BGNET_PILOTWD_SET   10
         NMEA2K_VALUE PILOTWD;       // PILOT WatchDog: flunk timer. With every "PILOT_HELLO" we set this to 100, the timer counts it down (every device run)
-                                // when 0, ACP generates an error and falls back to STBY/COMP mode.
+                                    // when 0, ACP generates an error and falls back to STBY/COMP mode.
     } SERVICE;
     struct {
     // parameters, usually from the network (any device)
