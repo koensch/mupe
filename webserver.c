@@ -1391,11 +1391,16 @@ static char* html_NMEA_row(char *Buffer) {
     time(&t);
 
 
+    snprintf(cLine, sizeof(cLine), cNMEARowS, "CAN bus", "Frames received", "-", "-", g_n2kdata.sys.frame.iCounter, (t - g_n2kdata.sys.frame.tTimestamp), strSource(cSource, BGN_SOURCE_NMEA), "");
+    strcat(Buffer, cLine);
+    snprintf(cLine, sizeof(cLine), cNMEARowS, "CAN bus", "Supported PGN Frames received", "-", "-", g_n2kdata.sys.pgn.iCounter, (t - g_n2kdata.sys.pgn.tTimestamp), strSource(cSource, BGN_SOURCE_NMEA), "");
+    strcat(Buffer, cLine);
+
     struct tm *ptmInfo;
     char asciibuffer[BGNET_DATETIME_FMT_SIZE];
-    ptmInfo = localtime(&g_n2kdata.boat.time.value.tTime);
+    ptmInfo =gmtime(&g_n2kdata.boat.time.value.tTime);
     strftime(asciibuffer, BGNET_DATETIME_FMT_SIZE, BGNET_DATETIME_FMT, ptmInfo);
-    snprintf(cLine, sizeof(cLine), cNMEARowS, "NETWORK TIME", "Timestamp", "0x1F010", "-", g_n2kdata.boat.time.Counter.iCounter, (t - g_n2kdata.boat.time.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.time.source), asciibuffer);
+    snprintf(cLine, sizeof(cLine), cNMEARowS, "NETWORK TIME", "Timestamp [UTC]", "0x1F010", "-", g_n2kdata.boat.time.Counter.iCounter, (t - g_n2kdata.boat.time.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.time.source), asciibuffer);
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cNMEARowS, "Heartbeat", "Heartbeat frames received", "0x1F011", "-", g_n2kdata.sys.heartbeat.iCounter, (t - g_n2kdata.sys.heartbeat.tTimestamp), strSource(cSource, BGN_SOURCE_NMEA), "");
     strcat(Buffer, cLine);

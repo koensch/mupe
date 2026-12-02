@@ -172,6 +172,8 @@ typedef struct {
 } NMEA2K_CFG;
 typedef struct {
     BGNET_COUNT heartbeat;
+    BGNET_COUNT frame; // total frames received
+    BGNET_COUNT pgn; // supported pgn's received
 } NMEA2K_SYSTEM;
 typedef struct {
     NMEA2K_VALUE lat;

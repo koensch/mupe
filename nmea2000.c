@@ -84,6 +84,8 @@ static uint32_t n2k_u32(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3) {
  */
 static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     uint16_t days    = ntohs(n2k_u16(f->data[3], f->data[2])); // days since 1970-01-01
     uint32_t seconds = ntohl(n2k_u32(f->data[7], f->data[6],f->data[5], f->data[4])); // seconds since midnight * 1000
 
@@ -108,6 +110,8 @@ static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_126993(BGNET_CTRL *pCtrl)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     CounterUp(&g_n2kdata.sys.heartbeat, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
     //log_debug("N2K 126993: Heartbeat");
 }
@@ -123,8 +127,10 @@ static void parse_pgn_126993(BGNET_CTRL *pCtrl)
  */
 static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
-    int16_t order_raw = ntohs(ntohs(n2k_i16(f->data[4], f->data[3]))); 
-    int16_t rudder_raw = ntohs(ntohs(n2k_i16(f->data[6], f->data[5]))); 
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
+    int16_t order_raw = ntohs(ntohs(n2k_i16(f->data[4], f->data[3])));
+    int16_t rudder_raw = ntohs(ntohs(n2k_i16(f->data[6], f->data[5])));
 
     double order_rad  = order_raw * 1e-4;  /* devide by 1000 to get rads */
     double rudder_rad  = rudder_raw * 1e-4;  /* devide by 1000 to get rads */
@@ -168,6 +174,8 @@ static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     u_int16_t compass_raw = ntohs(n2k_i16(f->data[2], f->data[1])); // heading, magnetic, range 0-2PI rad, 0-359 Deg
     int16_t deviation_raw = (int16_t)ntohs(n2k_i16(f->data[4], f->data[3])); // deviation, range -PI-+PI, -180/+180 Deg
     int16_t variation_raw = (int16_t)ntohs(n2k_i16(f->data[6], f->data[5])); // deviation, range -PI-+PI, -180/+180 Deg
@@ -233,6 +241,8 @@ static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     uint16_t speed_raw = ntohs(n2k_u16(f->data[3], f->data[2]));
 
     if (speed_raw == 0xFFFF) {
@@ -266,6 +276,8 @@ static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_128267(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     uint16_t depth_raw  = ntohs(n2k_u16(f->data[1], f->data[0]));
     uint16_t offset_raw = ntohs(n2k_u16(f->data[3], f->data[2]));
 
@@ -290,6 +302,8 @@ static void parse_pgn_128267(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_129025(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     int32_t lat_raw = (int32_t)ntohl(n2k_u32(f->data[3], f->data[2], f->data[1], f->data[0]));
     int32_t lon_raw = (int32_t)ntohl(n2k_u32(f->data[7], f->data[6], f->data[5], f->data[4]));
 
@@ -319,6 +333,8 @@ static void parse_pgn_129025(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     uint16_t cog_raw = ntohs(n2k_u16(f->data[3], f->data[2]));
     uint16_t sog_raw = ntohs(n2k_u16(f->data[5], f->data[4]));
 
@@ -366,6 +382,8 @@ static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     int32_t alt_raw = (int32_t)n2k_u32(f->data[23], f->data[24], f->data[25], f->data[26]);
 
     if (alt_raw == 0xFFFF) {
@@ -391,6 +409,8 @@ static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_129283(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     int32_t xte_raw = (int32_t)n2k_u32(f->data[2], f->data[3], f->data[4], f->data[5]);
 
     if (xte_raw == 0x7FFF) {
@@ -424,6 +444,8 @@ static void parse_pgn_129283(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_129284(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     uint32_t wpd_raw = n2k_u32(f->data[1], f->data[2], f->data[3], f->data[4]);
     uint8_t ref_raw = f->data[5];
     uint16_t wpb_raw = n2k_u16(f->data[14], f->data[15]);
@@ -485,6 +507,8 @@ static void parse_pgn_129284(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_130306(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     uint8_t ref      = f->data[0] & 0x07;
     uint16_t speed_r = n2k_u16(f->data[1], f->data[2]);
     uint16_t angle_r = n2k_u16(f->data[3], f->data[4]);
@@ -531,6 +555,8 @@ static void parse_pgn_130306(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  */
 static void parse_pgn_130316(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
     uint8_t source           = f->data[2] & 0x07;
     uint32_t temperature_raw = ntohl(n2k_u32(f->data[6], f->data[5],f->data[4], f->data[3]));
 
@@ -626,6 +652,7 @@ void *nmea2000_thread(void *arg)
                     uint32_t pgn = (frame.can_id >> 8) & 0x1FFFF;
 
                     iValid = 1;
+                    CounterUp(&g_n2kdata.sys.frame, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                     switch (pgn) {  // ADD: SEATEMP, HEADING
                         case 126992: parse_pgn_126992(pCtrl, &frame); break;   // system time
                         case 126993: parse_pgn_126993(pCtrl); break;           // heartbeat, no data
