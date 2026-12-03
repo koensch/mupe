@@ -179,6 +179,7 @@ typedef struct {
     NMEA2K_VALUE lat;
     NMEA2K_VALUE lon;
     NMEA2K_VALUE alt;
+    NMEA2K_VALUE datetime;
     NMEA2K_VALUE cog;
     NMEA2K_VALUE sog;
     NMEA2K_VALUE xte;
@@ -194,7 +195,7 @@ typedef struct {
     NMEA2K_VALUE rudderpos;
     NMEA2K_VALUE ruddercmd;
     NMEA2K_VALUE compass;
-    NMEA2K_VALUE time;  // absolute time
+    NMEA2K_VALUE datetime;  // absolute time
     NMEA2K_VALUE timer; // countdown/countup timer
 } NMEA2K_BOAT;
 typedef struct {

@@ -67,6 +67,7 @@ void app_state_init(void)
     NMEAinit(&g_n2kdata.pos.lat, t);
     NMEAinit(&g_n2kdata.pos.lon, t);
     NMEAinit(&g_n2kdata.pos.alt, t);
+    NMEAinit(&g_n2kdata.pos.datetime, t);
     NMEAinit(&g_n2kdata.pos.cog, t);
     NMEAinit(&g_n2kdata.pos.sog, t);
     NMEAinit(&g_n2kdata.pos.xte, t);
@@ -77,7 +78,7 @@ void app_state_init(void)
     NMEAinit(&g_n2kdata.pos.wpb, t);
     NMEAinit(&g_n2kdata.pos.wpd, t);
 
-    NMEAinit(&g_n2kdata.boat.time, t);
+    NMEAinit(&g_n2kdata.boat.datetime, t);
     NMEAinit(&g_n2kdata.boat.stw, t);
     NMEAinit(&g_n2kdata.boat.depth, t);
     NMEAinit(&g_n2kdata.boat.seatemp, t);

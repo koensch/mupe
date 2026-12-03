@@ -73,14 +73,17 @@ static uint16_t n2k_u16(uint8_t lo, uint8_t hi) {
 static uint32_t n2k_u32(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3) {
     return (uint32_t)b0 | ((uint32_t)b1 << 8) | ((uint32_t)b2 << 16) | ((uint32_t)b3 << 24);
 }
+static uint64_t n2k_u64(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint8_t b4, uint8_t b5, uint8_t b6, uint8_t b7) {
+    return (uint64_t)b0 | ((uint64_t)b1 << 8) | ((uint64_t)b2 << 16) | ((uint64_t)b3 << 24) | ((uint64_t)b4 << 32) | ((uint64_t)b5 << 40) | ((uint64_t)b6 << 48) | ((uint64_t)b7 << 56);
+}
 
 //============================== PGN handling
 
-/* 126992 - System Time
- * byte 0       Sequence ID     to sync with other fast data
- * byte 1       Reserved
- * byte 2-3     Date            days since 1970-01-01
- * byte 4-7     Time            seconds past midnight
+/* 126992 - System Time UTC
+ * byte 0       uint8   Sequence ID     to sync with other fast data (0xFF= not used)
+ * byte 1       uint8   Reserved        usually 0xFF
+ * byte 2-3     uint16  Date            days since 1970-01-01, 0xFFFF= unavailable
+ * byte 4-7     uint32  Time            seconds past midnight (0.0001)
  */
 static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
@@ -89,41 +92,48 @@ static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
     uint16_t days    = ntohs(n2k_u16(f->data[3], f->data[2])); // days since 1970-01-01
     uint32_t seconds = ntohl(n2k_u32(f->data[7], f->data[6],f->data[5], f->data[4])); // seconds since midnight * 1000
 
-    time_t time_raw  = days * 86400 + seconds * 1e-4;
-
     pthread_mutex_lock(&g_data_mutex);
-    g_n2kdata.boat.time.value.tTime = time_raw;
-    g_n2kdata.boat.time.source = BGN_SOURCE_NMEA;
-    CounterUp(&g_n2kdata.boat.time.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+    g_n2kdata.boat.datetime.value.tTime = (time_t)(days * 86400 + seconds * 1e-4);
+    g_n2kdata.boat.datetime.source = BGN_SOURCE_NMEA;
+    CounterUp(&g_n2kdata.boat.datetime.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
     pthread_mutex_unlock(&g_data_mutex);
 
+#ifdef DEBUG
     struct tm *ptmInfo;
     char asciibuffer[BGNET_DATETIME_FMT_SIZE];
-    ptmInfo = localtime(&g_n2kdata.boat.time.value.tTime);
+    ptmInfo = gmtime(&g_n2kdata.boat.datetime.value.tTime);
     strftime(asciibuffer, BGNET_DATETIME_FMT_SIZE, BGNET_DATETIME_FMT, ptmInfo);
-
-    //log_debug("N2K 126992: received time= %s (localtime)", asciibuffer);
+    log_debug("N2K 126992: received time= %s [UTC]", asciibuffer);
+#endif
 }
 
 /* 126993 - Heartbeat
- * byte 0       Reserved        no data
+ * byte 0-1     uint16  update rate     0.001s, default: 6000 (-60 sec), oxFFFF not available
+ * byte 2       uint8   heartbeat seq   increments 1 every update (0-252), 0xFF= not available)
+ * byte 3       uint8   bit 0-1         Class 1 CAN controller state (0=Error Active, 1=Error Passive, 2= bus off, 3= not available)
+ *                      bit 2-3         Class 2 CAN controller state (0=Error Active, 1=Error Passive, 2= bus off, 3= not available)
+ *                      bit 4-5         Equipment Status (0=Operational, 1=Fault, 2=Reserved, 3=not available)
+ *                      bit 6-7         NMEA reserved, usually set to 0x03
+ * byte 4-7     uint32  reserved        usually set to 0xFFFFFFFF 
  */
 static void parse_pgn_126993(BGNET_CTRL *pCtrl)
 {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
     CounterUp(&g_n2kdata.sys.heartbeat, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
-    //log_debug("N2K 126993: Heartbeat");
+#ifdef DEBUG
+    log_debug("N2K 126993: Heartbeat");
+#endif
 }
 
 /* 127245 - Rudder Angle
- * Angle: -PI (-180) to +Pi (+180) degrees, range 0-30000
- * mechanical limits are restricted between +/-45 and +/-90 degrees
- * byte 0       instance        in case you have multiple rudders (0x00= Main/Single, 0xFC=Port, 0xFD=Starboard)
- * byte 1       order           ordered direction (0x00=No Order, 0x01= Move to Port, 0x02= Move to Starboard
- * byte 2       not used
- * byte 3-4     order position  angle order, 0.0001 rad/bit or 0xFFFF (no order)
- * byte 5-6     position        measured position, 0.0001 rad/bit, += starboard, -=port
+ * Angle: -PI (-180) to +Pi (+180) degrees, range 0-30000, mechanical limits are usually restricted between +/-45
+ * byte 0       uint8   instance        in case you have multiple rudders (0x00= Main/Single, 0xFC=Port, 0xFD=Starboard)
+ * byte 1       uint8   order           direction ordered (0x00=No Order, 0x01= Move to Port, 0x02= Move to Starboard
+ * byte 2       uint8   reserved        usually set to 0xFF
+ * byte 3-4     int16   order position  angle order, 0.0001 rad/bit or 0x7FFF (no order)
+ * byte 5-6     int16   position        measured position, 0.0001 rad/bit, += starboard, -=port
+ * byte 7       uint8   reserved        usually set to 0xFF
  */
 static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
@@ -135,7 +145,7 @@ static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
     double order_rad  = order_raw * 1e-4;  /* devide by 1000 to get rads */
     double rudder_rad  = rudder_raw * 1e-4;  /* devide by 1000 to get rads */
 
-    if (order_raw == 0x07FFF) {
+    if (order_raw == 0x7FFF) {
         // no data do not update
     } else {
         switch(pCtrl->BGNET.ACP.RRU_Cmd.source) {
@@ -148,7 +158,7 @@ static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
                 break;
         }
     }
-    if (rudder_raw == 0x07FFF) {
+    if (rudder_raw == 0x7FFF) {
         // no data do not update
     } else {
         pthread_mutex_lock(&g_data_mutex);
@@ -167,10 +177,18 @@ static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
                 break;
         }
     }
-    //log_debug("N2K 127245: rudder %d, Order/Dir= %x, Order/Pos= %d, Actual/Pos %d [deg]", f->data[0], (f->data[1] & 0x03), (int)BGNET_RAD2DEG(order_rad), (int)BGNET_RAD2DEG(rudder_rad));
+#ifdef DEBUG
+    log_debug("N2K 127245: rudder %d, Order/Dir= %x, Order/Pos= %d, Actual/Pos %d [deg]", f->data[0], (f->data[1] & 0x03), (int)BGNET_RAD2DEG(order_rad), (int)BGNET_RAD2DEG(rudder_rad));
+#endif
 }
 
 /* 127250 - Compass
+ * byte 0               Sequence ID (to sync with other fast data)
+ * byte 1-2     uint16  Heading sensor   reading
+ * byte 3-4     int16   Deviation       Vessel magnetic deviation, radians 0.0001
+ * byte 5-6     int16   Variation       Local magnetic variation, radians 0.0001
+ * byte 7       uint8   bits 0-1        Heading Sensor Reference (True, Magnetic or Dead Reckoning)
+ *                      bits 2-7        Reserved (usually set to 0x1F)
  */
 static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
@@ -231,13 +249,19 @@ static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
                     break;
             }
         }
-
+#ifdef DEBUG
         log_debug("N2K 127250: Compass= %d, Deviation= %d, Variation= %d", BGNET_DTOIROUND(BGNET_RAD2DEG(compass)), BGNET_DTOIROUND(BGNET_RAD2DEG(deviation)), BGNET_DTOIROUND(BGNET_RAD2DEG(variation)));
+#endif
     }
 }
 
 /* 128259 - Speed, Water Referenced (Speed Through Water)
- * Water speed: 0.01 m/s
+ * byte 0               Sequence ID (to sync with other fast data)
+ * byte 1-2     uint16  STW             Water speed, 0.01 m/s
+ * byte 3-4     uint16  SOG             Speed over Ground, 0.01 m/s
+ * byte 5       unint8  STW type        Sensor type (paddlewheel, ultrasonic, pitot
+ * byte 6-7     uint16  bit 0-4         speed direction
+ *                      bit 5-15        reserved (usually set to 0x0FFF)
  */
 static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
@@ -257,8 +281,6 @@ static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
         CounterUp(&g_n2kdata.boat.stw.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         pthread_mutex_unlock(&g_data_mutex);
 
-        log_debug("N2K 128259: STW=%.2f m/s", stw);
-
         switch(pCtrl->BGNET.SPEED.STW.source) {
             case BGN_SOURCE_NONE:
             case BGN_SOURCE_ACP:
@@ -267,6 +289,9 @@ static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
                 pCtrl->BGNET.SPEED.STW.source = BGN_SOURCE_NMEA;
                 CounterUp(&pCtrl->BGNET.SPEED.STW.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         }
+#ifdef DEBUG
+        log_debug("N2K 128259: STW=%.2f m/s", stw);
+#endif
     }
 }
 
@@ -293,7 +318,9 @@ static void parse_pgn_128267(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
         CounterUp(&g_n2kdata.boat.depth.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         pthread_mutex_unlock(&g_data_mutex);
 
+#ifdef DEBUG
         log_debug("N2K 128267: depth=%.2f M", (depth + offset));
+#endif
     }
 }
 
@@ -372,21 +399,40 @@ static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 
 }
 /* 129029 - GNSS position data
- * byte 0       SID             Sequence ID to group 'fast packages'
- * byte 1,2     Position Date   days since 1970-01-01
- * byte 3,6     Position Time   seconds since midnight, 0.0001s/bit
- * byte 7-14    Latitude        double precision float 1x10^-16 deg/bit
- * byte 15-22   Longitude       double precision float 1x10^-16 deg/bit
- * byte 23-26   Altitude        long integer, signed 1x10^-6 m/bit
- * byte 27      Type            0=GPS, 1=GLONASS, 2=GPS+GLONASS, 3=Galileo
+ * byte 0       uint8   SequenceID      Sequence ID to group 'fast packages'
+ * byte 1,2     uint16  Position Date   days since 1970-01-01
+ * byte 3-6     uint32  Position Time   seconds since midnight, 0.0001s/bit
+ * byte 7-14    int64   Latitude        double precision float 1x10^-16 deg/bit
+ * byte 15-22   int64   Longitude       double precision float 1x10^-16 deg/bit
+ * byte 23-30   int64   Altitude        long integer, signed 1x10^-6 m/bit
+ * byte 31      uint8   Type/Fixtype    0xF0 (0=GPS, 1=GLONASS, 2=GPS+GLONASS, 3=Galileo)
+ *                                      0x0F (0=no fix, 1=GNSS, 2= DGNSS, 3=Precise GNSS, 4= RTK Fixed, 5=RTK Float)
+ * byte 32      uint8   Integrety       0xC0 (0= no check, 1= safe, 2= Caution, 3= Not Available)
+ *                      Reserved        0x3F (all set)
+ * byte 33      uint8   Number of SV's  number of used sattelites
+ * byte 34,35           HDOP
+ * byte 36,37           PDOP
+ * byte 38-41           Geoidal Separation
+ * byte 42      uint8   number of reference stations
+ *   byte+1/2   uint16  station type    0xF000 (Type), 0x0FFF (station ID)
+ *   byte+3/4   uint16  age correction  uint16, age of correction, 0.01sec
  */
 static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    int32_t alt_raw = (int32_t)n2k_u32(f->data[23], f->data[24], f->data[25], f->data[26]);
+//#ifdef DEBUG
+    uint16_t days    = ntohs(n2k_u16(f->data[2], f->data[1])); // days since 1970-01-01
+    uint32_t seconds = ntohl(n2k_u32(f->data[6], f->data[5],f->data[4], f->data[3])); // seconds since midnight * 1000
 
-    if (alt_raw == 0xFFFF) {
+    g_n2kdata.pos.datetime.value.tTime = (time_t)(days * 86400 + seconds * 1e-4);
+    g_n2kdata.pos.datetime.source = BGN_SOURCE_NMEA;
+    CounterUp(&g_n2kdata.pos.datetime.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+//#endif
+
+    int64_t alt_raw = (int64_t)n2k_u64(f->data[23], f->data[24], f->data[25], f->data[26], f->data[27], f->data[28], f->data[29], f->data[30]);
+
+    if (alt_raw == 0x7FFFFFFFFFFFFFFF) {
         // no data do not update
     } else{
         double alt = alt_raw * 1e-6;
@@ -395,8 +441,9 @@ static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
         g_n2kdata.pos.alt.source = BGN_SOURCE_NMEA;
         CounterUp(&g_n2kdata.pos.alt.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         pthread_mutex_unlock(&g_data_mutex);
-
-        //log_debug("N2K 129029: ALT=%.4f M", alt);
+#ifdef DEBUG
+        log_debug("N2K 129029: ALT=%.4f M (0x%X), Type= 0x%02X, Integrety= 0x%02X, SVs= 0x%02X, #= 0x%02X", alt, alt_raw, f->data[31], f->data[32], f->data[33], f->data[42]);
+#endif
     }
 }
 /* 129283 - Cross Track Error
@@ -628,10 +675,11 @@ void *nmea2000_thread(void *arg)
 
     // warning: there are different types of frames, the sort ones (can_frame) and the big ones (canfd_frame)
     // we might receive big ones, so do not use the small one
-    struct canfd_frame frame;
+    struct can_frame can_frame;
+    struct canfd_frame nmea2000_frame;
 
     while (g_running) {
-        int n = read(s, &frame, sizeof(frame));
+        int n = read(s, &can_frame, sizeof(can_frame));
         if (n < 0) {
             switch (errno) {
                 case EINTR:
@@ -649,32 +697,40 @@ void *nmea2000_thread(void *arg)
                 } else {
                     // this must be safe to handle
                     /* Extract PGN from 29-bit ID: bits 8..25 */
-                    uint32_t pgn = (frame.can_id >> 8) & 0x1FFFF;
+                    uint32_t pgn = (can_frame.can_id >> 8) & 0x1FFFF;
+
+                    // CAn BUS frames are 16 bytes only, for bigger NMEA 2000 messages we need to combine
+                    // the 'fast packets' into larger ones.
+                    // For the time being we will skip this, so we can only use 'signle frame' NMEA 2000 messages (<16 bytes)
+
+                    memcpy(&nmea2000_frame, &can_frame, n);
 
                     iValid = 1;
                     CounterUp(&g_n2kdata.sys.frame, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                     switch (pgn) {  // ADD: SEATEMP, HEADING
-                        case 126992: parse_pgn_126992(pCtrl, &frame); break;   // system time
-                        case 126993: parse_pgn_126993(pCtrl); break;           // heartbeat, no data
-                        case 127245: parse_pgn_127245(pCtrl, &frame); break;   // Rudder position and Commands
-                        case 127250: parse_pgn_127250(pCtrl, &frame); break;   // Compass and Deviation
-                        case 128259: parse_pgn_128259(pCtrl, &frame); break;   // Speed - STW
-                        case 128267: parse_pgn_128267(pCtrl, &frame); break;   // Depth
-                        case 129025: parse_pgn_129025(pCtrl, &frame); break;   // GPS - LAT/LON (can not be handled by NETWORK devices, used for NMEA0183 output)
-                        case 129026: parse_pgn_129026(pCtrl, &frame); break;   // GPS - COG/SOG (only SOG handled by NETWORK, others also used for NMEA0183 output)
-                        case 129029: parse_pgn_129029(pCtrl, &frame); break;   // GNSS - DATE/TIME/LON/LAT/ALT (can not be handled by NETWORK devices, used for NMEA0183 output)
-                        case 129283: parse_pgn_129283(pCtrl, &frame); break;   // XTE
-                        case 129284: parse_pgn_129284(pCtrl, &frame); break;   // NAV data
-                        case 130306: parse_pgn_130306(pCtrl, &frame); break;   // Wind - AWS/AWA/TWS/TWA
-                        case 130316: parse_pgn_130316(pCtrl, &frame); break;   // Temperature (seawater, air)
+                        case 126992: parse_pgn_126992(pCtrl, &nmea2000_frame); break;   // system time
+                        case 126993: parse_pgn_126993(pCtrl); break;                    // heartbeat, no data
+                        case 127245: parse_pgn_127245(pCtrl, &nmea2000_frame); break;   // Rudder position and Commands
+                        case 127250: parse_pgn_127250(pCtrl, &nmea2000_frame); break;   // Compass and Deviation
+                        case 128259: parse_pgn_128259(pCtrl, &nmea2000_frame); break;   // Speed - STW
+                        case 128267: parse_pgn_128267(pCtrl, &nmea2000_frame); break;   // Depth
+                        case 129025: parse_pgn_129025(pCtrl, &nmea2000_frame); break;   // GPS - LAT/LON (can not be handled by NETWORK devices, used for NMEA0183 output)
+                        case 129026: parse_pgn_129026(pCtrl, &nmea2000_frame); break;   // GPS - COG/SOG (only SOG handled by NETWORK, others also used for NMEA0183 output)
+                        case 129029: parse_pgn_129029(pCtrl, &nmea2000_frame); break;   // GNSS - DATE/TIME/LON/LAT/ALT (can not be handled by NETWORK devices, used for NMEA0183 output)
+                        case 129283: parse_pgn_129283(pCtrl, &nmea2000_frame); break;   // XTE
+                        case 129284: parse_pgn_129284(pCtrl, &nmea2000_frame); break;   // NAV data
+                        case 130306: parse_pgn_130306(pCtrl, &nmea2000_frame); break;   // Wind - AWS/AWA/TWS/TWA
+                        case 130316: parse_pgn_130316(pCtrl, &nmea2000_frame); break;   // Temperature (seawater, air)
                         default:
                             iValid = 0;
                         break;
                     }
                     if (iValid > 0) {
-                        //log_debug("NMEA2000: PGN %d received and handled", pgn);
+#ifdef DEBUG
+                        log_debug("NMEA2000: Frame size: %d, PGN %d received and handled", n, pgn);
+#endif
                     } else {
-                        log_debug("NMEA2000: unhandled PGN %d received", pgn);
+                        log_debug("NMEA2000: Frame size: %d, unhandled PGN %d received", n, pgn);
                     }
                 }
             } else {

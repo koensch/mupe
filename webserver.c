@@ -347,9 +347,9 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
             // parse failed
         } else {
             pthread_mutex_lock(&g_data_mutex);
-            g_n2kdata.boat.time.value.tTime = mktime(&tm_val);
-            g_n2kdata.boat.time.source = BGN_SOURCE_API;
-            CounterUp(&g_n2kdata.boat.time.Counter, t);
+            g_n2kdata.boat.datetime.value.tTime = mktime(&tm_val);
+            g_n2kdata.boat.datetime.source = BGN_SOURCE_API;
+            CounterUp(&g_n2kdata.boat.datetime.Counter, t);
             pthread_mutex_unlock(&g_data_mutex);
         }
     } 
@@ -949,13 +949,13 @@ static char* html_tail(char *Buffer, size_t MaxBuf) {
 
 static char* html_title(char *Buffer, size_t MaxBuf) {
     const char *cTitle =
-        "<table><tr><th><a href='http://localhost:8080/'>Home</a></th><th><a href='http://localhost:8080/bgnet/'>Statistics Report</a></th><th>%s</th></tr></table>"
+        "<table><tr><th><a href='http://localhost:8080/'>Home</a></th><th><a href='http://localhost:8080/bgnet/'>Statistics Report</a></th><th>%s [UTC]</th></tr></table>"
         "<h1>%s</h1>\r\n";
     char asciibuffer[BGNET_DATETIME_FMT_SIZE];
     time_t t;
     struct tm* tm_info;
     time (&t);
-    tm_info = localtime(&t);
+    tm_info = gmtime(&t);
     strftime(asciibuffer, BGNET_DATETIME_FMT_SIZE, BGNET_DATETIME_FMT, tm_info);
     snprintf(Buffer, MaxBuf, cTitle, asciibuffer, ApplicationName);
     return(Buffer);
@@ -1398,9 +1398,9 @@ static char* html_NMEA_row(char *Buffer) {
 
     struct tm *ptmInfo;
     char asciibuffer[BGNET_DATETIME_FMT_SIZE];
-    ptmInfo =gmtime(&g_n2kdata.boat.time.value.tTime);
+    ptmInfo =gmtime(&g_n2kdata.boat.datetime.value.tTime);
     strftime(asciibuffer, BGNET_DATETIME_FMT_SIZE, BGNET_DATETIME_FMT, ptmInfo);
-    snprintf(cLine, sizeof(cLine), cNMEARowS, "NETWORK TIME", "Timestamp [UTC]", "0x1F010", "-", g_n2kdata.boat.time.Counter.iCounter, (t - g_n2kdata.boat.time.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.time.source), asciibuffer);
+    snprintf(cLine, sizeof(cLine), cNMEARowS, "NETWORK TIME", "Timestamp [UTC]", "0x1F010", "-", g_n2kdata.boat.datetime.Counter.iCounter, (t - g_n2kdata.boat.datetime.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.datetime.source), asciibuffer);
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cNMEARowS, "Heartbeat", "Heartbeat frames received", "0x1F011", "-", g_n2kdata.sys.heartbeat.iCounter, (t - g_n2kdata.sys.heartbeat.tTimestamp), strSource(cSource, BGN_SOURCE_NMEA), "");
     strcat(Buffer, cLine);
@@ -1410,6 +1410,10 @@ static char* html_NMEA_row(char *Buffer) {
     snprintf(cLine, sizeof(cLine), cNMEARowD6, "LONGITUDE", "DDD.MMMMMM East/+ or West/- of the prime meridian [0-180 Deg]", "0x1F805, 0x1F801", "-", g_n2kdata.pos.lon.Counter.iCounter, (t - g_n2kdata.pos.lon.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.lon.source), g_n2kdata.pos.lon.value.dValue);
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cNMEARowD2, "ALTITUDE", "Distance above 'Mean Sea Level' [M]", "0x1F805", "-", g_n2kdata.pos.alt.Counter.iCounter, (t - g_n2kdata.pos.alt.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.alt.source), g_n2kdata.pos.alt.value.dValue);
+    strcat(Buffer, cLine);
+    ptmInfo =gmtime(&g_n2kdata.pos.datetime.value.tTime);
+    strftime(asciibuffer, BGNET_DATETIME_FMT_SIZE, BGNET_DATETIME_FMT, ptmInfo);
+    snprintf(cLine, sizeof(cLine), cNMEARowS, "POSITION TIME", "Timestamp [UTC]", "0x1F805", "-", g_n2kdata.pos.datetime.Counter.iCounter, (t - g_n2kdata.pos.datetime.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.datetime.source), asciibuffer);
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cNMEARowD2, "COG", "Course Over Ground [0-359 DegT]", "0x1F802", "-", g_n2kdata.pos.cog.Counter.iCounter, (t - g_n2kdata.pos.cog.Counter.tTimestamp), strSource(cSource, g_n2kdata.pos.cog.source), g_n2kdata.pos.cog.value.dValue);
     strcat(Buffer, cLine);
