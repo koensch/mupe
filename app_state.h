@@ -97,14 +97,14 @@
 #define BGNET_ASC_x                     0x78
 
 // we use these initializers to demonstrate the behaviour
-// NMEA 0183 has no text limit (apart from maximum senetence length of 82 characters)
+// NMEA 0183 has no text limit (apart from maximum sentence length of 82 characters)
 // NMEA 2000 has no text limit (apart from the frame limit)
-// mupe allows character strings up to 11 characters + null terminator (makes 12)
-// BGNET channel 0xFB allows up to 4 bytes
-// we have an initialisation string of 8 characters to demonstrate how the WP label
-// is communicated. Don't make it too long or you hit the 82 character limit  
-#define BGNET_WPOID_INIT                "WPO1234567"
-#define BGNET_WPDID_INIT                "WPD1234567"
+// mupe allows character strings up to 12 characters (including the null terminator!)
+// BGNET channel 0xFB allows up to 4 bytes/charcters
+// we have an initialisation string of 11 characters to demonstrate how the WP label
+// is communicated and abbriviated. Don't make it too long or you hit the 82 character limit!
+#define BGNET_WPOID_INIT                "WPO12345678"
+#define BGNET_WPDID_INIT                "WPD12345678"
 
 // thread control
 extern volatile int g_running;
