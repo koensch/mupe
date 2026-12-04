@@ -171,11 +171,11 @@ static void parse_pgn_126993(BGNET_CTRL *pCtrl)
 /* 127245 - Rudder Angle
  * Angle: -PI (-180) to +Pi (+180) degrees, range 0-30000, mechanical limits are usually restricted between +/-45
  * byte 0       uint8   instance        in case you have multiple rudders (0x00= Main/Single, 0xFC=Port, 0xFD=Starboard)
- * byte 1       uint8   order           direction ordered (0x00=No Order, 0x01= Move to Port, 0x02= Move to Starboard
- * byte 2       uint8   reserved        usually set to 0xFF
- * byte 3-4     int16   order position  angle order, 0.0001 rad/bit or 0x7FFF (no order)
- * byte 5-6     int16   position        measured position, 0.0001 rad/bit, += starboard, -=port
- * byte 7       uint8   reserved        usually set to 0xFF
+ * byte 1       uint8   bit 1-2         direction ordered (0x00=No Order, 0x01= Move to Port, 0x02= Move to Starboard
+ *              uint8   bit 3-7         reserved, usually set to 0xFF
+ * byte 2-3     int16   order position  angle order, 0.0001 rad/bit, 0x7FFF= unavailable
+ * byte 4-5     int16   position        measured position, 0.0001 rad/bit, += starboard, -=port, 0x7FFF= unavailable
+ * byte 6-7     uint8   reserved        usually set to 0xFFFF
  */
 static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct can_frame *f)
 {
