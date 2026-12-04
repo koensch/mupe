@@ -14,7 +14,6 @@
 
 #include "nmea0183.h"
 
-
 // return a string with the recognized and by PILOT supported NMEA sentences
 char *bgnet_nmea0183_sentences(char *cBuffer, uint8_t ucEnable) {
     int i, j;    
@@ -359,7 +358,7 @@ void *nmea0183_thread(void *arg)
             pCtrl->pCfg->nmea0183.port1.enable = bgnet_nmea0183_pilot(&pCtrl->BGNET.PILOT.NMEA.PORT1, pCtrl->pCfg->nmea0183.port1.nav);
             if (pCtrl->pCfg->nmea0183.port1.enable == BGNET_NMEA0183_OFF) {
                 // no sentences selected
-                log_error("NMEA0183 serial port1: no valid NMEA0183 sentences selected");
+                log_info("NMEA0183 serial port1: no valid NMEA0183 sentences selected");
                 close(fd1);
             } else {
                 if (set_interface_attribs(pCtrl->pCfg->nmea0183.port1.enable, pCtrl->pCfg->nmea0183.port1.port, &fd1, &tty1, pCtrl->pCfg->nmea0183.baudrate, pCtrl->pCfg->nmea0183.databits,pCtrl->pCfg->nmea0183.stopbits, pCtrl->pCfg->nmea0183.parity) != 0) {
@@ -385,7 +384,7 @@ void *nmea0183_thread(void *arg)
             pCtrl->pCfg->nmea0183.port2.enable = bgnet_nmea0183_pilot(&pCtrl->BGNET.PILOT.NMEA.PORT2, pCtrl->pCfg->nmea0183.port2.nav);
             if (pCtrl->pCfg->nmea0183.port2.enable == BGNET_NMEA0183_OFF) {
                 // no sentences selected
-                log_error("NMEA0183 serial port2: no valid NMEA0183 sentences selected");
+                log_info("NMEA0183 serial port2: no valid NMEA0183 sentences selected");
                 close(fd2);
             } else {
                 if (set_interface_attribs(pCtrl->pCfg->nmea0183.port2.enable, pCtrl->pCfg->nmea0183.port2.port, &fd2, &tty2, pCtrl->pCfg->nmea0183.baudrate, pCtrl->pCfg->nmea0183.databits,pCtrl->pCfg->nmea0183.stopbits, pCtrl->pCfg->nmea0183.parity) != 0) {
@@ -399,9 +398,10 @@ void *nmea0183_thread(void *arg)
         }
     }
 
-    // if both ports are not configured, we exit the thread. It has no use of continue
-    if ((pCtrl->pCfg->nmea0183.port1.enable == BGNET_NMEA0183_OFF) & (pCtrl->pCfg->nmea0183.port2.enable == BGNET_NMEA0183_OFF)) {
-        log_error("NMEA0183 serial: no port configured, exit thread");
+    // if both ports are not opened, we exit the thread. It has no use of continue. However, it the ports are opened (and no
+    // NMEA0183 sentences were configured) we want to keep our thread alive. This allows us to enable/disable sentences via API
+    if ((fd1 == 0) & (fd2 == 0)) {
+        log_info("NMEA0183 serial: no port opened, exit thread");
     } else {
 
         uint8_t uiSentenceID;
@@ -416,8 +416,8 @@ void *nmea0183_thread(void *arg)
 
         while (g_running) {
 
-            if (fd1 == 0) {
-                // port not configured
+            if ((fd1 == 0) | ((pCtrl->pCfg->nmea0183.port1.enable == BGNET_NMEA0183_OFF))) {
+                // port not open or configured
             } else {
                 interface_handler(fd1, &nRx1, NMEA_Rx1, &nTx1, NMEA_Tx1);
                 if (nTx1 == 0) {
@@ -428,8 +428,8 @@ void *nmea0183_thread(void *arg)
             }
             usleep(MSEC100);
 
-            if (fd2 == 0) {
-                // port not configured
+            if ((fd2 == 0) | ((pCtrl->pCfg->nmea0183.port2.enable == BGNET_NMEA0183_OFF))) {
+                // port not open or configured
             } else {
                 interface_handler(fd2, &nRx2, NMEA_Rx2, &nTx2, NMEA_Tx2);
                 if (nTx2 == 0) {
