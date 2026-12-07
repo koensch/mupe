@@ -17,8 +17,8 @@
 #define SEC5            5       // sleep 5 sec
 
 // generic defines
-// convert double to int/long (not roundoff, just cutoff the fractional part)
-#define BGNET_DTOIROUND(d)                  ((int)(d))
+// convert double to int/long (roundup/rounddown)
+#define BGNET_DTOIROUND0(d)                 ((int)(d>0?d+0.5:d-0.5))
 // convert int/long to double
 #define BGNET_ITOD(i)                       ((double)i)
 // if we need PI
@@ -49,6 +49,9 @@
 #define BGNET_MS2KT(m)                      (m * 1.94384449)
 // convert m to NM
 #define BGNET_M2NM(m)                       (m * 0.000539957)
+// days to seconds
+#define BGNET_D2S(d)                        (d * 86400)
+
 
 #define BGNET_RXTXRAW_SIZE              1024    // max size read/write buffer (ethernet, fastnet) to hold the complete frames
 

@@ -194,7 +194,7 @@ static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct can_frame *f)
             case BGN_SOURCE_NONE:
             case BGN_SOURCE_ACP:
             case BGN_SOURCE_NMEA:
-                pCtrl->BGNET.ACP.RRU_Cmd.value.nLong = BGNET_DTOIROUND(BGNET_RAD2DEG(order_rad));
+                pCtrl->BGNET.ACP.RRU_Cmd.value.nLong = BGNET_DTOIROUND0(BGNET_RAD2DEG(order_rad));
                 pCtrl->BGNET.ACP.RRU_Cmd.source = BGN_SOURCE_NMEA;
                 CounterUp(&pCtrl->BGNET.ACP.RRU_Cmd.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                 break;
@@ -214,7 +214,7 @@ static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct can_frame *f)
             case BGN_SOURCE_NONE:
             case BGN_SOURCE_ACP:
             case BGN_SOURCE_NMEA:
-                pCtrl->BGNET.ACP.RRU_Pos.value.nLong = BGNET_DTOIROUND(BGNET_RAD2DEG(rudder_rad));
+                pCtrl->BGNET.ACP.RRU_Pos.value.nLong = BGNET_DTOIROUND0(BGNET_RAD2DEG(rudder_rad));
                 pCtrl->BGNET.ACP.RRU_Pos.source = BGN_SOURCE_NMEA;
                 CounterUp(&pCtrl->BGNET.ACP.RRU_Pos.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                 break;
@@ -260,7 +260,7 @@ static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct can_frame *f)
             case BGN_SOURCE_NONE:
             case BGN_SOURCE_ACP:
             case BGN_SOURCE_NMEA:
-                pCtrl->BGNET.ACP.CompassM.value.nLong = BGNET_DTOIROUND(BGNET_RAD2DEG(compass));
+                pCtrl->BGNET.ACP.CompassM.value.nLong = BGNET_DTOIROUND0(BGNET_RAD2DEG(compass));
                 pCtrl->BGNET.ACP.CompassM.source = BGN_SOURCE_NMEA;
                 CounterUp(&pCtrl->BGNET.ACP.CompassM.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                 break;
@@ -286,40 +286,40 @@ static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct can_frame *f)
                 case BGN_SOURCE_NONE:
                 case BGN_SOURCE_ACP:
                 case BGN_SOURCE_NMEA:
-                    pCtrl->BGNET.ACP.CompassT.value.nLong = BGNET_DTOIROUND(BGNET_RAD2DEG(compass + deviation + variation));
+                    pCtrl->BGNET.ACP.CompassT.value.nLong = BGNET_DTOIROUND0(BGNET_RAD2DEG(compass + deviation + variation));
                     pCtrl->BGNET.ACP.CompassT.source = BGN_SOURCE_NMEA;
                     CounterUp(&pCtrl->BGNET.ACP.CompassT.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                     break;
             }
         }
 #ifdef DEBUG
-        log_debug("N2K 127250: Compass= %d, Deviation= %d, Variation= %d", BGNET_DTOIROUND(BGNET_RAD2DEG(compass)), BGNET_DTOIROUND(BGNET_RAD2DEG(deviation)), BGNET_DTOIROUND(BGNET_RAD2DEG(variation)));
+        log_debug("N2K 127250: Compass= %d, Deviation= %d, Variation= %d", BGNET_DTOIROUND0(BGNET_RAD2DEG(compass)), BGNET_DTOIROUND0(BGNET_RAD2DEG(deviation)), BGNET_DTOIROUND0(BGNET_RAD2DEG(variation)));
 #endif
     }
 }
 
 /* 128259 - Speed, Water Referenced (Speed Through Water)
- * byte 0               Sequence ID (to sync with other fast data)
+ * byte 0       uint8   Sequence ID (to sync with other fast data)
  * byte 1-2     uint16  STW             Water speed, 0.01 m/s
- * byte 3-4     uint16  SOG             Speed over Ground, 0.01 m/s
- * byte 5       unint8  STW type        Sensor type (paddlewheel, ultrasonic, pitot
- * byte 6-7     uint16  bit 0-4         speed direction
+ * byte 3-4     uint16  SOG             Speed over Ground, 0.01 m/s (depreciated for new design)
+ * byte 5       uint8   STW reference   Reference type (0x00= water referenced)
+ * byte 6-7     uint16  bit 0-4         direction indicator
  *                      bit 5-15        reserved (usually set to 0x0FFF)
  */
 static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct can_frame *f)
 {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint16_t speed_raw = ntohs(n2k_u16(f->data[3], f->data[2]));
+    uint16_t stw_raw = ntohs(n2k_u16(f->data[2], f->data[1]));
 
-    if (speed_raw == 0xFFFF) {
+    if (stw_raw == 0xFFFF) {
         // no data do not update
     } else {
 
-        double stw = speed_raw * 0.01; // m/s
+        double stw_kt = BGNET_MS2KT(stw_raw * 1e-2);
 
         pthread_mutex_lock(&g_data_mutex);
-        g_n2kdata.boat.stw.value.dValue = stw;
+        g_n2kdata.boat.stw.value.dValue = stw_kt;
         g_n2kdata.boat.stw.source = BGN_SOURCE_NMEA;
         CounterUp(&g_n2kdata.boat.stw.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         pthread_mutex_unlock(&g_data_mutex);
@@ -328,32 +328,34 @@ static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct can_frame *f)
             case BGN_SOURCE_NONE:
             case BGN_SOURCE_ACP:
             case BGN_SOURCE_NMEA:
-                pCtrl->BGNET.SPEED.STW.value.dValue = ((stw / 1.94384449) * 10.0); // convert m/s to KT*10
+                pCtrl->BGNET.SPEED.STW.value.dValue = stw_kt;
                 pCtrl->BGNET.SPEED.STW.source = BGN_SOURCE_NMEA;
                 CounterUp(&pCtrl->BGNET.SPEED.STW.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         }
 #ifdef DEBUG
-        log_debug("N2K 128259: STW=%.2f m/s", stw);
+        log_debug("N2K 128259: STW=%.2f KT", stw_kt);
 #endif
     }
 }
 
 /* 128267 - Water Depth
- * Depth: 0.01 m, Offset: 0.01 m
- * We publish depth below transducer (no offset correction here).
+ * byte 0       uint8   Sequence ID (to sync with other fast data)
+ * byte 1-4     uint32  Depth           Depth measured relatiev to transducer (0.01 m)
+ * byte 5-6     int16   Offset          Positive= transducer to waterline, Negative= trancducer to keel (0.01 m)
+ * byte 7       uint8   Max Range       Maximum detectable range (10.0 m, 0xFF= Unavailable)
  */
 static void parse_pgn_128267(BGNET_CTRL *pCtrl, const struct can_frame *f)
 {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint16_t depth_raw  = ntohs(n2k_u16(f->data[1], f->data[0]));
-    uint16_t offset_raw = ntohs(n2k_u16(f->data[3], f->data[2]));
+    uint32_t depth_raw  = ntohl(n2k_u32(f->data[4], f->data[3], f->data[2], f->data[1]));
+    uint16_t offset_raw = ntohs(n2k_u16(f->data[6], f->data[5]));
 
-    if (depth_raw == 0xFFFF) {
+    if ((depth_raw == 0xFFFFFFFF) | (offset_raw == 0x7FFF)) {
         // no data do not update
     } else {
-        double depth  = depth_raw * 0.01;  /* meters */
-        double offset = (offset_raw == 0xFFFF) ? 0.0 : (int16_t)offset_raw * 0.01;
+        double depth  = depth_raw * 1e-2;  /* 0.01 m */
+        double offset = (int16_t)(offset_raw * 1e-2); /* 0.01 m */
 
         pthread_mutex_lock(&g_data_mutex);
         g_n2kdata.boat.depth.value.dValue = (depth + offset);
@@ -362,13 +364,17 @@ static void parse_pgn_128267(BGNET_CTRL *pCtrl, const struct can_frame *f)
         pthread_mutex_unlock(&g_data_mutex);
 
 #ifdef DEBUG
-        log_debug("N2K 128267: depth=%.2f M", (depth + offset));
+        log_debug("N2K 128267: depth= %.2f [M]", (depth + offset));
 #endif
     }
 }
 
 /* 129025 - Position, Rapid Update (only included lat/lon, no other parameters)
  * LAT/LON in 1e-7 degrees, signed 32-bit
+ */
+/* 129025 - Position, Rapid Update (only included lat/lon, no other parameters)
+ * byte 0-3     int32   LAT             Latitude (0.0000001 degrees)
+ * byte 4-7     int32   LON             Longitude (0.0000001 degrees)
  */
 static void parse_pgn_129025(BGNET_CTRL *pCtrl, const struct can_frame *f)
 {
@@ -394,27 +400,34 @@ static void parse_pgn_129025(BGNET_CTRL *pCtrl, const struct can_frame *f)
         CounterUp(&g_n2kdata.pos.lon.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         pthread_mutex_unlock(&g_data_mutex);
 
-        //log_debug("N2K 129025: lat=%.7f lon=%.7f", lat, lon);
+#ifdef DEBUG
+        log_debug("N2K 129025: lat=%.7f lon=%.7f", lat, lon);
+#endif
     }
 }
 
 /* 129026 - COG & SOG, Rapid Update
- * COG: 0.0001 rad, SOG: 0.01 m/s
+ * byte 0       uint8   Sequence ID (to sync with other fast data)
+ * byte 1       uint8   0xD0            COG reference (0= True)
+ *                      0x3F            Reserved, typically set to 0x3F
+ * byte 2-3     uint16  COG             Course Over Ground (0.0001 radian)
+ * byte 4-5     uint16  SOG             Speed Over Ground (0.01 m/s)
+ * byte 6-7     uint16  Reserved        Usually set to 0xFFFF
  */
 static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct can_frame *f)
 {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint16_t cog_raw = ntohs(n2k_u16(f->data[3], f->data[2]));
-    uint16_t sog_raw = ntohs(n2k_u16(f->data[5], f->data[4]));
+    uint16_t cog_raw = ntohs(n2k_u16(f->data[3], f->data[2])); /* 0.0001 radians */
+    uint16_t sog_raw = ntohs(n2k_u16(f->data[5], f->data[4])); /* 0.01 m/s */
 
     if (cog_raw == 0xFFFF) {
         // no data do not update
     } else {
         // COG is not used in BGNET, we include it here for completeness
-        double cog = cog_raw * 1e-4; /* radians */
+        double cog_DEG = BGNET_RAD2DEG(cog_raw * 1e-4); // convert radian to DEG
         pthread_mutex_lock(&g_data_mutex);
-        g_n2kdata.pos.cog.value.dValue = cog;
+        g_n2kdata.pos.cog.value.dValue = cog_DEG;
         g_n2kdata.pos.cog.source = BGN_SOURCE_NMEA;
         CounterUp(&g_n2kdata.pos.cog.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         pthread_mutex_unlock(&g_data_mutex);
@@ -423,7 +436,7 @@ static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct can_frame *f)
     if (sog_raw == 0xFFFF) {
         // no data do not update
     } else {
-        double sog_KT = BGNET_MS2KT(sog_raw * 0.01); /* 0.01 m/s */
+        double sog_KT = BGNET_MS2KT(sog_raw * 1e-2); // convert m/s to KT
         pthread_mutex_lock(&g_data_mutex);
         g_n2kdata.pos.sog.value.dValue = sog_KT;
         g_n2kdata.pos.sog.source = BGN_SOURCE_NMEA;
@@ -434,22 +447,21 @@ static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct can_frame *f)
             case BGN_SOURCE_NONE:
             case BGN_SOURCE_ACP:
             case BGN_SOURCE_NMEA:
-                pCtrl->BGNET.PILOT.NMEA.VTG.SOG.value.dValue = sog_KT; // convert m/s to KT
+                pCtrl->BGNET.PILOT.NMEA.VTG.SOG.value.dValue = sog_KT;
                 pCtrl->BGNET.PILOT.NMEA.VTG.SOG.source = BGN_SOURCE_NMEA;
                 CounterUp(&pCtrl->BGNET.PILOT.NMEA.VTG.SOG.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         }
     }
-
 }
 /* 129029 - GNSS position data
  * byte 0       uint8   SequenceID      Sequence ID to group 'fast packages'
- * byte 1,2     uint16  Position Date   days since 1970-01-01
+ * byte 1-2     uint16  Position Date   days since 1970-01-01
  * byte 3-6     uint32  Position Time   seconds since midnight, 0.0001s/bit
  * byte 7-14    int64   Latitude        double precision float 1x10^-16 deg/bit
  * byte 15-22   int64   Longitude       double precision float 1x10^-16 deg/bit
  * byte 23-30   int64   Altitude        long integer, signed 1x10^-6 m/bit
  * byte 31      uint8   Type/Fixtype    0xF0 (0=GPS, 1=GLONASS, 2=GPS+GLONASS, 3=Galileo)
- *                                      0x0F (0=no fix, 1=GNSS, 2= DGNSS, 3=Precise GNSS, 4= RTK Fixed, 5=RTK Float)
+ *                                      0x0F (0=no fix, 1=GNSS, 2= DGNSS, 3=Precise GNSS, 4= RTK Fixed, 5=RTK Float, 6=Estimated DR, 7=Manual Input)
  * byte 32      uint8   Integrety       0xC0 (0= no check, 1= safe, 2= Caution, 3= Not Available)
  *                      Reserved        0x3F (all set)
  * byte 33      uint8   Number of SV's  number of used sattelites
@@ -464,16 +476,21 @@ static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-//#ifdef DEBUG
-    uint16_t days    = ntohs(n2k_u16(f->data[2], f->data[1])); // days since 1970-01-01
-    uint32_t seconds = ntohl(n2k_u32(f->data[6], f->data[5],f->data[4], f->data[3])); // seconds since midnight * 1000
+    uint16_t day_raw = ntohs(n2k_u16(f->data[2], f->data[1]));
+    uint32_t sec_raw = ntohl(n2k_u32(f->data[6], f->data[5],f->data[4], f->data[3]));
 
-    g_n2kdata.pos.datetime.value.tTime = (time_t)(days * 86400 + seconds * 1e-4);
-    g_n2kdata.pos.datetime.source = BGN_SOURCE_NMEA;
-    CounterUp(&g_n2kdata.pos.datetime.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
-//#endif
+    if ((day_raw == 0xFFFF) | (sec_raw == 0xFFFFFFFF)) {
+        // no data do not update
+    } else {
+        g_n2kdata.pos.datetime.value.tTime = (time_t)(BGNET_D2S(day_raw) + (sec_raw * 1e-4));
+        g_n2kdata.pos.datetime.source = BGN_SOURCE_NMEA;
+        CounterUp(&g_n2kdata.pos.datetime.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+#ifdef DEBUG
+        log_debug("N2K 129029: DAY= 0x%04X (%d), SEC= 0x%08X (%d), time_t= %lu", day_raw, day_raw, sec_raw, sec_raw, g_n2kdata.pos.datetime.value.tTime);
+#endif
+    }
 
-    int64_t alt_raw = (int64_t)n2k_u64(f->data[23], f->data[24], f->data[25], f->data[26], f->data[27], f->data[28], f->data[29], f->data[30]);
+    int64_t alt_raw = (int64_t)n2k_u64(f->data[30], f->data[29], f->data[28], f->data[27], f->data[26], f->data[25], f->data[24], f->data[23]);
 
     if (alt_raw == 0x7FFFFFFFFFFFFFFF) {
         // no data do not update

@@ -548,10 +548,10 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
         g_n2kdata.boat.compass.value.dValue = compass->valuedouble;
         g_n2kdata.boat.compass.source = BGN_SOURCE_API;
         CounterUp(&g_n2kdata.boat.compass.Counter, t);
-        pCtrl->BGNET.ACP.CompassM.value.nLong = BGNET_DTOIROUND(compass->valuedouble);
+        pCtrl->BGNET.ACP.CompassM.value.nLong = BGNET_DTOIROUND0(compass->valuedouble);
         pCtrl->BGNET.ACP.CompassM.source = BGN_SOURCE_API;
         CounterUp(&pCtrl->BGNET.ACP.CompassM.Counter, t);
-        pCtrl->BGNET.ACP.CompassRaw.value.nLong = BGNET_DTOIROUND((compass->valuedouble*USHRT_MAX)/360);
+        pCtrl->BGNET.ACP.CompassRaw.value.nLong = BGNET_DTOIROUND0((compass->valuedouble*USHRT_MAX)/360);
         pCtrl->BGNET.ACP.CompassRaw.source = BGN_SOURCE_API;
         CounterUp(&pCtrl->BGNET.ACP.CompassRaw.Counter, t);
         pthread_mutex_unlock(&g_data_mutex);
@@ -591,7 +591,7 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
         g_n2kdata.wind.awa.value.dValue = awa->valuedouble;
         g_n2kdata.wind.awa.source = BGN_SOURCE_API;
         CounterUp(&g_n2kdata.wind.awa.Counter, t);
-        pCtrl->BGNET.WIND.AWA.value.nLong = BGNET_DTOIROUND(awa->valuedouble);
+        pCtrl->BGNET.WIND.AWA.value.nLong = BGNET_DTOIROUND0(awa->valuedouble);
         pCtrl->BGNET.WIND.AWA.source = BGN_SOURCE_API;
         CounterUp(&pCtrl->BGNET.WIND.AWA.Counter, t);
         pthread_mutex_unlock(&g_data_mutex);
@@ -623,7 +623,7 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
         g_n2kdata.wind.vmg.value.dValue = vmg->valuedouble;
         g_n2kdata.wind.vmg.source = BGN_SOURCE_API;
         CounterUp(&g_n2kdata.wind.vmg.Counter, t);
-        pCtrl->BGNET.WIND.VMG.value.nLong = BGNET_DTOIROUND(vmg->valuedouble);
+        pCtrl->BGNET.WIND.VMG.value.nLong = BGNET_DTOIROUND0(vmg->valuedouble);
         pCtrl->BGNET.WIND.VMG.source = BGN_SOURCE_API;
         CounterUp(&pCtrl->BGNET.WIND.VMG.Counter, t);
         pthread_mutex_unlock(&g_data_mutex);
@@ -637,7 +637,7 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
         g_n2kdata.pilot.cts.value.dValue = cts->valuedouble;
         g_n2kdata.pilot.cts.source = BGN_SOURCE_API;
         CounterUp(&g_n2kdata.pilot.cts.Counter, t);
-        pCtrl->BGNET.ACP.CTS.value.nLong = BGNET_DTOIROUND(cts->valuedouble);
+        pCtrl->BGNET.ACP.CTS.value.nLong = BGNET_DTOIROUND0(cts->valuedouble);
         pCtrl->BGNET.ACP.CTS.source = BGN_SOURCE_API;
         CounterUp(&pCtrl->BGNET.ACP.CTS.Counter, t);
         pthread_mutex_unlock(&g_data_mutex);
@@ -1270,7 +1270,7 @@ static char* html_ACP_row(char *Buffer, BGNET_CTRL *pCtrl) {
     snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "PILOT/SPEED/SETUP", "Manual Speed SLW [1-990] x10", pCtrl->BGNET.PILOT.SPEED.SLW.Counter.iCounter, t-pCtrl->BGNET.PILOT.SPEED.SLW.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.SPEED.SLW.source), pCtrl->BGNET.PILOT.SPEED.SLW.value.nLong);
     strcat(Buffer, cLine);
 
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "SPEED: LOG", "Log (QUAD or SPEED), stored in EEPROM, no reset [NM]", pCtrl->BGNET.SPEED.StoredLogNM.Counter.iCounter, t-pCtrl->BGNET.SPEED.StoredLogNM.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.SPEED.StoredLogNM.source), BGNET_DTOIROUND(BGNET_ITOD(pCtrl->BGNET.SPEED.StoredLogNM.value.nLong)/BGNET_DIVISOR_STORLOG));
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSD, "SPEED: LOG", "Log (QUAD or SPEED), stored in EEPROM, no reset [NM]", pCtrl->BGNET.SPEED.StoredLogNM.Counter.iCounter, t-pCtrl->BGNET.SPEED.StoredLogNM.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.SPEED.StoredLogNM.source), BGNET_DTOIROUND0(BGNET_ITOD(pCtrl->BGNET.SPEED.StoredLogNM.value.nLong)/BGNET_DIVISOR_STORLOG));
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSF, "SPEED: TRIPLOG", "Trip log (QUAD or SPEED), stored in EEPROM, with reset [NM]", pCtrl->BGNET.SPEED.TripLogNM.Counter.iCounter, t-pCtrl->BGNET.SPEED.TripLogNM.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.SPEED.TripLogNM.source), pCtrl->BGNET.SPEED.TripLogNM.value.dValue/BGNET_DIVISOR_TRIPLOG);
     strcat(Buffer, cLine);
@@ -1302,9 +1302,9 @@ static char* html_ACP_row(char *Buffer, BGNET_CTRL *pCtrl) {
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSF, "PILOT/NMEA/RMB/XTE", "Cross Track Error, XTE< =Port(negative), XTE> =Starboard (positive) [NM]", pCtrl->BGNET.PILOT.NMEA.RMB.XTE.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.XTE.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.XTE.source), pCtrl->BGNET.PILOT.NMEA.RMB.XTE.value.dValue);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "PILOT/NMEA/RMB/WPOID", "Origin WayPoint ID (text, max 11/NMEA or 4/BGNET characters)", pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.source), pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.value.cString);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "PILOT/NMEA/RMB/WPOID", "Origin WayPoint ID (ascii characters, <12/NMEA or 4/BGNET)", pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.source), pCtrl->BGNET.PILOT.NMEA.RMB.WPOID.value.cString);
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "PILOT/NMEA/RMB/WPID_TO", "Destination WayPoint ID (text, max 11/NMEA or 4/BGNET characters)", pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.source), pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.value.cString);
+    snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "PILOT/NMEA/RMB/WPID_TO", "Destination WayPoint ID (ascii characters, <12/NMEA or 4/BGNET)", pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.source), pCtrl->BGNET.PILOT.NMEA.RMB.WPDID.value.cString);
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSF, "PILOT/NMEA/RMB/WPD", "WayPoint Distance [NM]", pCtrl->BGNET.PILOT.NMEA.RMB.WPD.Counter.iCounter, t-pCtrl->BGNET.PILOT.NMEA.RMB.WPD.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.PILOT.NMEA.RMB.WPD.source), pCtrl->BGNET.PILOT.NMEA.RMB.WPD.value.dValue);
     strcat(Buffer, cLine);

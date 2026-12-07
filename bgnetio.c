@@ -830,7 +830,7 @@ void bgnet_initialize(BGNET_CTRL *pCtrl) {
         pCtrl->BGNET.WIND.VMG.source = BGN_SOURCE_ACP;
         CounterInit(&pCtrl->BGNET.WIND.VMG.Counter, t);
 
-        pCtrl->BGNET.WIND.BATTERY.value.nLong = BGNET_DTOIROUND(12.8 * 10); // x10
+        pCtrl->BGNET.WIND.BATTERY.value.nLong = BGNET_DTOIROUND0(12.8 * 10); // x10
         pCtrl->BGNET.WIND.BATTERY.source = BGN_SOURCE_ACP;
         CounterInit(&pCtrl->BGNET.WIND.BATTERY.Counter, t);
 
@@ -1001,18 +1001,18 @@ size_t encode_channel_double(BGNET_CTRL *pCtrl, union CH *pCH, unsigned char ucC
     if ((ucFMT & BGNET_FMT_DIVPAD_DIV) == 0) {
         // do auto-scale, scale it before rounding/converting to int
         if (dV < 1.0) {
-            uW = BGNET_DTOIROUND(dV * 1000.0);
+            uW = BGNET_DTOIROUND0(dV * 1000.0);
             uD = 3;
         } else {
             if (dV < 10.0) {
-                uW = BGNET_DTOIROUND(dV * 100.0);
+                uW = BGNET_DTOIROUND0(dV * 100.0);
                 uD = 2;
             } else {
                 if (dV < 100.0) {
-                    uW = BGNET_DTOIROUND(dV * 10.0);
+                    uW = BGNET_DTOIROUND0(dV * 10.0);
                     uD = 1;
                 } else {
-                    uW = BGNET_DTOIROUND(dV); // in case of overflow, B&G devices show only the 3 rightmost digits
+                    uW = BGNET_DTOIROUND0(dV); // in case of overflow, B&G devices show only the 3 rightmost digits
                     uD = 0;
                 }
             }
@@ -1022,7 +1022,7 @@ size_t encode_channel_double(BGNET_CTRL *pCtrl, union CH *pCH, unsigned char ucC
     } else {
         // skip autoscale (value is already scaled)
         pCH->s.FMT = ucFMT;
-        uW = BGNET_DTOIROUND(dV);
+        uW = BGNET_DTOIROUND0(dV);
     }
     sChannelSize = bgnet_sizeof_channel(pCtrl, pCH);
     switch(iX) { // we only accept index 0(5 byte payload, FMT_01, FMT_08, FMT_0D) or 1 (7 byte payload, FMT_0D)
@@ -1643,7 +1643,7 @@ size_t makeWINDresponseLONG(BGNET_CTRL *pCtrl, unsigned char *payload) {
     c = BGNET_CHN_8D_BATTERY;  // shown on WIND (small LCD, button <VOLTS>)
     puCH->s.CH = c;
     puCH->s.FMT = pCtrl->pCHNDT[c].ucFMT;
-    puCH->s.cv.uW[0] = htons(BGNET_DTOIROUND(pCtrl->BGNET.WIND.BATTERY.value.nLong)); // Volts x 10
+    puCH->s.cv.uW[0] = htons(BGNET_DTOIROUND0(pCtrl->BGNET.WIND.BATTERY.value.nLong)); // Volts x 10
     r = r + bgnet_sizeof_channel(pCtrl, puCH);
 
     // TWA, TWS and VMG are calculated by WIND, provided the WIND node receives STW from SPEED or QUAD
