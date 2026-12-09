@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <arpa/inet.h>
 #include <limits.h>
 
@@ -78,6 +79,153 @@ static uint32_t n2k_u32(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3) {
 static uint64_t n2k_u64(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint8_t b4, uint8_t b5, uint8_t b6, uint8_t b7) {
     return (uint64_t)b0 | ((uint64_t)b1 << 8) | ((uint64_t)b2 << 16) | ((uint64_t)b3 << 24) | ((uint64_t)b4 << 32) | ((uint64_t)b5 << 40) | ((uint64_t)b6 << 48) | ((uint64_t)b7 << 56);
 }
+
+// her we put some routines to create a circular buffer
+
+typedef struct {
+    size_t  size;           // number of bytes used in data
+    time_t  timestamp;      // timestamp of data written
+    uint8_t *data;          // stored data
+} CBR;
+typedef struct {
+    size_t sizeofmem;      // number of bytes in mem allocated
+    size_t sizeofrec;      // number of bytes in record
+    size_t defcount;       // number of records in CB (max 255 records)
+    size_t defsize;        // record size  (max 255 bytes per record)
+    size_t head;           // index to head of CB (0-255)
+    size_t tail;           // index to tail of CB (0-255)
+    size_t count;          // number of records stored (0-255)
+    CBR *cbr;               // structure holding record data
+} CB;
+// allocate a CB memory
+CB *CB_alloc(size_t rz, size_t rc) {
+    CB *cb;
+    size_t rec = sizeof(size_t) + sizeof(time_t) + rz*sizeof(uint8_t); // record size
+    size_t mem = (7*sizeof(size_t) + rc*rec);  // CB mem size
+
+    cb = malloc(mem);
+    cb->sizeofmem = mem;    // number of bytes in whole CB
+    cb->sizeofrec = rec;    // number of bytes of each record
+    cb->defsize = rz;       // maximum number of data bytes in each record
+    cb->defcount = rc;      // maximum number of records in CB
+    return(cb);
+}
+// release the CB memory
+void CB_free(CB *cb) {
+    free(cb);
+}
+// initialize the CB
+void CB_init(CB *cb) {
+    // do not erase the 4 size definitions in the header!
+    cb->head = 0;
+    cb->tail = 0;
+    cb->count = 0;
+    memset(&cb->cbr, 0, cb->defcount*cb->sizeofrec); // clear record structure
+}
+// store a record in the CB
+size_t CB_push(CB *cb, uint8_t *rec, size_t s, time_t t) {
+    size_t i, r;
+    if (cb->count == cb->defcount) {
+        r = 0; // CB full, no data bytes stored
+    } else {
+        cb->head = (cb->head + 1) % cb->defcount;    // increment head index (prior write)
+        r = BGNET_MIN(cb->defsize, s);               // only store what fits
+        i = cb->head * cb->sizeofrec;                // index in data
+        cb->cbr[i].size = r;                         // bytes stored
+        cb->cbr[i].timestamp = t;                    // timestamp
+        memcpy(&cb->cbr[i].data, rec, r);            // store data into CB record
+        cb->count++;                                 // increment use count
+    }
+    return(r); // bytes pushed - It is the user's reponsibility to check if all the bytes were actually stored
+}
+// retrieve the oldest record from CB (skip empty/deleted records with size 0)
+size_t CB_pop(uint8_t *rec, size_t s, CB *cb) {
+    size_t i, r, p;
+    if (cb->count == 0) {
+        r = 0; // CB empty, no bytes retrieved
+    } else {
+        while (cb->count != 0) {                            // skip empty records
+            i = cb->tail * cb->sizeofrec;                   // index in data
+            p = cb->cbr[i].size;                            // bytes pushed into this record
+            if (p == 0) {
+                // skip this record (it was cleared after expiration)
+                r = 0;
+                cb->count--;                                // decrement use count
+                cb->tail = (cb->tail + 1) % cb->defcount;   // increment tail index (after read)
+            } else {
+                r = BGNET_MIN(p, s);                        // only retrieve what fits and what was pushed
+                cb->cbr[i].size = 0;                        // bytes stored clear
+                memcpy(rec, &cb->cbr[i].data, r);           // copy data from CB record into user's buffer
+                cb->count--;                                // decrement use count
+                cb->tail = (cb->tail + 1) % cb->defcount;   // increment tail index (after read)
+                break;                                      // exit the skipping of empty records
+            }
+        }
+    }
+    return(r); // bytes popped - It is the user's responsibility to check if the received bytes is correct
+}
+// check is the data pushed or popped is complete (data not truncated)
+size_t CB_check(CB *cb, size_t s) {
+    size_t r = 0;
+    // i realize that the 'edge' case is lost where the data stored is exactly the same size of what we
+    // allow. But because we also truncate the size to the maximum, i can not distingish between a 'just ok'
+    // maximum or a 'truncated' maximum. I take this edge case for granted. If you don't like that, make the
+    // maximum data size just 1 byte bigger.
+    if (s < cb->defsize) {
+        r = s;
+    }
+    return(r);
+}
+// erase 'stale' records - realise that CB is used in different threads you migh screw things up.
+size_t CB_stale(CB *cb, time_t t) {
+    size_t i, k, n;
+    n = 0;
+    //  we scan all records for expiration, might not be in the same sequence records were pushed
+    for (k=0; k<cb->defcount; k++) {
+        i = k * cb->sizeofrec;
+        if (cb->cbr[i].size == 0) {
+            // empty record, skip it
+        } else {
+            if (cb->cbr[i].timestamp > t) {
+                // record not expired, skip it 
+            } else {
+                // record expired, erase it
+                cb->cbr[i].size = 0;
+                n++;
+            }
+        }
+    }
+    return(n);
+}
+// dump CB (for diagnostic purposes)
+char *CB_dump(char *asciibuffer, size_t a, CB *cb) {
+    char szWork[2048];
+    size_t i, k;
+
+    strcpy(asciibuffer, "");
+
+    snprintf(szWork, sizeof(szWork), "Bytes in CB: %lu, Bytes in CBR: %lu, Max records: %lu, Max data in record: %lu\n\r", cb->sizeofmem, cb->sizeofrec, cb->defcount, cb->defsize);
+    strcpy(asciibuffer, szWork);
+    snprintf(szWork, sizeof(szWork), "Number of records: %lu (Head Index: %lu, Tail Index: %lu)\n\r", cb->count, cb->head, cb->tail);
+    strcpy(asciibuffer, szWork);
+
+    snprintf(szWork, sizeof(szWork), "Index   Offset    Bytes    Timestamp\n\r");
+    strcpy(asciibuffer, szWork);
+    for (k=0; k<cb->defcount; k++) {
+        i = k * cb->sizeofrec;
+        snprintf(szWork, sizeof(szWork), "%lu    %lu    %lu    %lu\n\r", k, i, cb->cbr[i].size, cb->cbr[i].timestamp);
+        strcpy(asciibuffer, szWork);
+    }
+
+    if (strlen(asciibuffer) < a) {
+        // must be ok
+    } else {
+        // sorry, i screwed up
+        snprintf(asciibuffer, sizeof(szWork), "Written more text than fit into the asciibuffer, increase size to atleast %lu bytes", strlen(asciibuffer));
+    }
+    return(asciibuffer);
+}
+
 
 char *n2k_candump(char *asciibuffer, size_t a, const struct can_frame *f, size_t n) {
     return(byte2ascii(asciibuffer, a, (unsigned char *)f, n, BYTE2ASCII_SPACED));

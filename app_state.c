@@ -14,13 +14,16 @@ pthread_mutex_t g_data_mutex;
 // - if doing read access to global common and you must guarentee a consistent dataset, do a memcpy of the
 //   data you need.
 
+// buffers for the fastnet serial port
 unsigned char g_last_fastnet_dataRx[BGNET_RXTXRAW_SIZE];
 unsigned char g_last_fastnet_dataTx[BGNET_RXTXRAW_SIZE];
 int  g_fastnet_data_lenRx = 0;
 int  g_fastnet_data_lenTx = 0;
+
 int  g_fastnet_data_counter = SerialCounter_Reset;
 int  g_fastnet_mode = BGN_FASTNET_MODE_RO; // set default
 
+// buffers for the NMEA0183 serial communication (output only)
 unsigned char g_last_nmea0183_dataRx1[BGNET_RXTXRAW_SIZE];
 unsigned char g_last_nmea0183_dataTx1[BGNET_RXTXRAW_SIZE];
 int  g_nmea0183_data_lenRx1 = 0;
@@ -30,6 +33,7 @@ unsigned char g_last_nmea0183_dataTx2[BGNET_RXTXRAW_SIZE];
 int  g_nmea0183_data_lenRx2 = 0;
 int  g_nmea0183_data_lenTx2 = 0;
 
+// buffers for Ethernet and SignalK bus
 char g_last_ethernet_data[BGNET_RXTXRAW_SIZE];
 char g_last_signalk_delta[BGNET_RXTXRAW_SIZE];
 
@@ -57,9 +61,10 @@ void app_state_init(void)
     g_nmea0183_data_lenRx2 = 0;
     g_nmea0183_data_lenTx2 = 0;
 
-    // erase datablock
+    // erase datablock (at least we have all the string buffers zero'ed)
     memset(&g_n2kdata, 0, sizeof(g_n2kdata));
 
+    // initialize every individual data item
     CounterInit(&g_n2kdata.sys.heartbeat, t);
     CounterInit(&g_n2kdata.sys.frame, t);
     CounterInit(&g_n2kdata.sys.pgn, t);
