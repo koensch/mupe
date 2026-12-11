@@ -82,14 +82,18 @@ static uint64_t n2k_u64(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint8_t 
 
 // her we put some routines to create a circular buffer
 
-// note: we have dynamically established record dimensions, so we can not rely
-// on the compiler to create record indexes. We have to do that manually.
+// note: we do not use struc (define at compile time) because we want the CB o be able to handle
+// any struct we might encounter. We manually handle the definitions by byte size. Realize that
+// the compiler does it's own alignment and migh insert some bytes extra. Be consistent!
 
+// The CBR->data buffer might contain any data structure you might come up with, as long as the
+// byte size was specified correctly.
 typedef struct {
     size_t  size;           // number of bytes used in data
     time_t  timestamp;      // timestamp of data written
     uint8_t *data;          // stored data (variable length)
 } CBR;
+// The CB struct contains everything we need to manage the queue
 typedef struct {
     size_t sizeofmem;      // number of bytes in mem allocated
     size_t sizeofrec;      // number of bytes in record
@@ -259,7 +263,7 @@ size_t CB_check(CB *cb, size_t s) {
     // i realize that the 'edge' case is lost where the data stored is exactly the same size of what we
     // allow. But because we also truncate the size to the maximum, i can not distingish between a 'just ok'
     // maximum or a 'truncated' maximum. I take this edge case for granted.
-    // If you don't like that, make the maximum data size just 1 byte bigger.
+    // If you don't like that, make your maximum size just 1 byte bigger than you originally came up with.
     if (s < cb->defsize) {
         r = s;
     }
