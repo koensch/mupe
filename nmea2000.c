@@ -176,49 +176,80 @@ void CB_init(CB *cb) {
         pCBR->timestamp = 0;
     }
 }
-// store a record in the CB
-size_t CB_push(CB *cb, uint8_t *rec, size_t s, time_t t) {
+// store a single record in the CB
+#define BGNET_CB_QUEUE       0
+size_t CB_push(CB *cb, uint8_t *rec, size_t s, int Type, time_t t) {
     CBR *pCBR;
     size_t r;
-    if (cb->count == cb->defcount) {
-        r = 0; // CB full, no data bytes stored
-    } else {
-        cb->head = (cb->head + 1) % cb->defcount;    // increment head index (prior write)
-        r = BGNET_MIN(cb->defsize, s);               // only store what fits
-        pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (cb->head * cb->sizeofrec));
-        pCBR->size = r;
-        pCBR->timestamp = t;
-        memcpy(&pCBR->data, rec, r);                // store data into CB record
-        cb->count++;                                // increment use count
+    switch (Type) {
+        case BGNET_CB_QUEUE:
+            if (cb->count == cb->defcount) {
+                r = 0; // CB full, no data bytes stored
+            } else {
+                cb->head = (cb->head + 1) % cb->defcount;    // increment head index (prior write)
+                r = BGNET_MIN(cb->defsize, s);               // only store what fits
+                pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (cb->head * cb->sizeofrec));
+                pCBR->size = r;
+                pCBR->timestamp = t;
+                memcpy(&pCBR->data, rec, r);                // store data into CB record
+                cb->count++;                                // increment use count
+            }
+            break;
+        default: // specific write, do not update counters or indexes
+            if ((Type > 0) & (Type <= cb->count)) {
+                r = BGNET_MIN(cb->defsize, s);               // only store what fits
+                pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (cb->head * cb->sizeofrec));
+                pCBR->size = r;
+                pCBR->timestamp = t;
+                memcpy(&pCBR->data, rec, r);                // store data into CB record
+            } else {
+                r = 0; // not withing record range
+            }
     }
     return(r); // bytes pushed - It is the user's reponsibility to check if all the bytes were actually stored
 }
 // retrieve the oldest record from CB (skip empty/deleted records with size 0)
-size_t CB_pop(uint8_t *rec, size_t s, CB *cb) {
+size_t CB_pop(uint8_t *rec, size_t s, CB *cb, int Type) {
     CBR *pCBR;
     size_t i, r, p;
-    if (cb->count == 0) {
-        r = 0; // CB empty, no bytes retrieved
-    } else {
-        while (cb->count != 0) {                            // skip empty records
-            i = cb->tail * cb->sizeofrec;                   // index in data
-            pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (i * cb->sizeofrec));
-            p = pCBR->size;                                 // bytes pushed into this record
-            if (p == 0) {
-                // skip this record (it was cleared after expiration)
-                r = 0;
-                cb->count--;                                // decrement use count
-                cb->tail = (cb->tail + 1) % cb->defcount;   // increment tail index (after read)
+    switch (Type) {
+        case BGNET_CB_QUEUE:
+            if (cb->count == 0) {
+                r = 0; // CB empty, no bytes retrieved
             } else {
-                // this one holds data; pop it
+                while (cb->count != 0) {                            // skip empty records
+                    i = cb->tail * cb->sizeofrec;                   // index in data
+                    pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (i * cb->sizeofrec));
+                    p = pCBR->size;                                 // bytes pushed into this record
+                    if (p == 0) {
+                        // skip this record (it was cleared after expiration)
+                        r = 0;
+                        cb->count--;                                // decrement use count
+                        cb->tail = (cb->tail + 1) % cb->defcount;   // increment tail index (after read)
+                    } else {
+                        // this one holds data; pop it
+                        r = BGNET_MIN(p, s);                        // only retrieve what fits and what was pushed
+                        pCBR->size = 0;                             // clear 'bytes stored' (mark as empty)
+                        memcpy(rec, pCBR->data, r);                 // copy data from CB record into user's buffer
+                        cb->count--;                                // decrement use count
+                        cb->tail = (cb->tail + 1) % cb->defcount;   // increment tail index (after read)
+                        break;                                      // exit the skipping of empty records
+                    }
+                }
+            }
+            break;
+        default: // specific read, do not update counters or indexes
+            if ((Type > 0) & (Type <= cb->count)) {
+                // realise this could still be an empty record
+                pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (Type * cb->sizeofrec));
+                p = pCBR->size;                             // bytes pushed into this record
                 r = BGNET_MIN(p, s);                        // only retrieve what fits and what was pushed
                 pCBR->size = 0;                             // clear 'bytes stored' (mark as empty)
                 memcpy(rec, pCBR->data, r);                 // copy data from CB record into user's buffer
-                cb->count--;                                // decrement use count
-                cb->tail = (cb->tail + 1) % cb->defcount;   // increment tail index (after read)
-                break;                                      // exit the skipping of empty records
+            } else {
+                r = 0; // not withing record range
             }
-        }
+            break;
     }
     return(r); // bytes popped - It is the user's responsibility to check if the received bytes is correct
 }
