@@ -178,7 +178,7 @@ void CB_init(CB *cb) {
 }
 // store a single record in the CB
 #define BGNET_CB_QUEUE       0
-size_t CB_push(CB *cb, uint8_t *rec, size_t s, int Type, time_t t) {
+size_t CB_push(CB *cb, uint8_t *rec, size_t s, size_t Type, time_t t) {
     CBR *pCBR;
     size_t r;
     switch (Type) {
@@ -209,7 +209,7 @@ size_t CB_push(CB *cb, uint8_t *rec, size_t s, int Type, time_t t) {
     return(r); // bytes pushed - It is the user's reponsibility to check if all the bytes were actually stored
 }
 // retrieve the oldest record from CB (skip empty/deleted records with size 0)
-size_t CB_pop(uint8_t *rec, size_t s, CB *cb, int Type) {
+size_t CB_pop(uint8_t *rec, size_t s, CB *cb, size_t Type) {
     CBR *pCBR;
     size_t i, r, p;
     switch (Type) {
@@ -918,7 +918,7 @@ void *nmea2000_thread(void *arg)
     char ascbuf[2028];
     //pCH = ascbuf;
     strcpy(ascbuf, "hello world");
-    CB_push(cb1, (uint8_t *)(ascbuf), strlen(ascbuf), pCtrl->BGNET.tTimestamp);
+    CB_push(cb1, (uint8_t *)(ascbuf), strlen(ascbuf), pCtrl->BGNET.tTimestamp, BGNET_CB_QUEUE);
     CB_dump(ascbuf, sizeof(ascbuf), cb1, 1);
     log_info("CB_dump: %s", &ascbuf);
 
