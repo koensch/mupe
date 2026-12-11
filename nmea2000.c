@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <arpa/inet.h>
 #include <limits.h>
@@ -80,6 +81,7 @@ static uint64_t n2k_u64(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint8_t 
     return (uint64_t)b0 | ((uint64_t)b1 << 8) | ((uint64_t)b2 << 16) | ((uint64_t)b3 << 24) | ((uint64_t)b4 << 32) | ((uint64_t)b5 << 40) | ((uint64_t)b6 << 48) | ((uint64_t)b7 << 56);
 }
 
+#pragma region CB
 // her we put some routines to create a circular buffer
 
 // note: we do not use struc (define at compile time) because we want the CB o be able to handle
@@ -290,6 +292,443 @@ size_t CB_stale(CB *cb, time_t t) {
         }
     }
     return(n);
+}
+#pragma endregion
+
+#define N2K_FP_MAX_BYTES   223
+#define N2K_FP_MAX_SESSIONS 8   // Max simultaneous incoming multi-frame messages
+#define N2K_FP_TIMEOUT_MS  750  // Standard NMEA 2000 Fast Packet timeout
+
+// Generic 29-bit CAN frame structure
+typedef struct {
+    uint32_t can_id;
+    uint8_t  dlc;
+    uint8_t  data[8];
+} CanFrame;
+
+// Reassembled NMEA 2000 message
+typedef struct {
+    uint32_t pgn;
+    uint8_t  source;
+    uint8_t  destination; // 0xFF for broadcast (PDU2)
+    uint8_t  priority;
+    uint8_t  length;
+    uint8_t  data[N2K_FP_MAX_BYTES];
+} N2kMessage;
+
+// Internal state for tracking one incoming Fast Packet sequence
+typedef struct {
+    bool     active;
+    uint32_t pgn;
+    uint8_t  source;
+    uint8_t  seq_id;
+    uint8_t  next_frame;
+    uint8_t  total_len;
+    uint8_t  bytes_received;
+    uint32_t last_rx_ms;
+    uint8_t  buffer[N2K_FP_MAX_BYTES];
+} FastPacketSession;
+
+static FastPacketSession rx_sessions[N2K_FP_MAX_SESSIONS];
+static uint8_t tx_seq_counter = 0;
+
+// --- CAN ID Helpers (ISO 11783 / J1939 / NMEA 2000) ---
+
+static void parse_can_id(uint32_t can_id, uint8_t *prio, uint32_t *pgn, uint8_t *src, uint8_t *dst) {
+    *prio = (can_id >> 26) & 0x07;
+    *src  = can_id & 0xFF;
+
+    uint8_t dp = (can_id >> 24) & 0x01; // Data Page
+    uint8_t pf = (can_id >> 16) & 0xFF; // PDU Format
+    uint8_t ps = (can_id >> 8)  & 0xFF; // PDU Specific
+
+    if (pf < 240) {
+        // PDU1: Point-to-point (PS is destination address)
+        *pgn = ((uint32_t)dp << 16) | ((uint32_t)pf << 8);
+        *dst = ps;
+    } else {
+        // PDU2: Broadcast (PS is group extension)
+        *pgn = ((uint32_t)dp << 16) | ((uint32_t)pf << 8) | ps;
+        *dst = 0xFF;
+    }
+}
+
+static uint32_t build_can_id(uint8_t prio, uint32_t pgn, uint8_t src, uint8_t dst) {
+    uint8_t dp = (pgn >> 16) & 0x01;
+    uint8_t pf = (pgn >> 8)  & 0xFF;
+    uint8_t ps = (pf < 240) ? dst : (pgn & 0xFF);
+
+    return ((uint32_t)(prio & 0x07) << 26) |
+           ((uint32_t)dp << 24) |
+           ((uint32_t)pf << 16) |
+           ((uint32_t)ps << 8)  |
+           (uint32_t)src;
+}
+
+// --- 1. RECEIVING: Reassemble Incoming CAN Frames ---
+
+/**
+ * Feeds a single 8-byte Fast Packet CAN frame into the reassembler.
+ * Returns true when a complete N2kMessage has been assembled into `out_msg`.
+ */
+bool n2k_receive_fast_packet(const CanFrame *frame, uint32_t now_ms, N2kMessage *out_msg) {
+    if (frame->dlc < 2) return false;
+
+    uint8_t  prio, src, dst;
+    uint32_t pgn;
+    parse_can_id(frame->can_id, &prio, &pgn, &src, &dst);
+
+    uint8_t seq_id    = (frame->data[0] >> 4) & 0x0F;
+    uint8_t frame_idx = frame->data[0] & 0x0F;
+
+    // Expire stale incomplete sessions
+    for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
+        if (rx_sessions[i].active && (now_ms - rx_sessions[i].last_rx_ms > N2K_FP_TIMEOUT_MS)) {
+            rx_sessions[i].active = false;
+        }
+    }
+
+    // Case A: First frame (frame_idx == 0)
+    if (frame_idx == 0) {
+        uint8_t total_len = frame->data[1];
+        if (total_len == 0 || total_len > N2K_FP_MAX_BYTES) return false;
+
+        // Find existing session for same (src, pgn) or an empty slot
+        int slot = -1;
+        for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
+            if (rx_sessions[i].active && rx_sessions[i].source == src && rx_sessions[i].pgn == pgn) {
+                slot = i; // Restart interrupted sequence from same sender
+                break;
+            }
+            if (!rx_sessions[i].active && slot == -1) {
+                slot = i;
+            }
+        }
+        if (slot == -1) return false; // Session table full
+
+        FastPacketSession *s = &rx_sessions[slot];
+        s->active         = true;
+        s->pgn            = pgn;
+        s->source         = src;
+        s->seq_id         = seq_id;
+        s->next_frame     = 1;
+        s->total_len      = total_len;
+        s->last_rx_ms     = now_ms;
+
+        uint8_t copy_len = (total_len < 6) ? total_len : 6;
+        memcpy(s->buffer, &frame->data[2], copy_len);
+        s->bytes_received = copy_len;
+
+        // Check if message fit entirely in Frame 0 (<= 6 bytes)
+        if (s->bytes_received >= s->total_len) {
+            out_msg->pgn         = pgn;
+            out_msg->source      = src;
+            out_msg->destination = dst;
+            out_msg->priority    = prio;
+            out_msg->length      = s->total_len;
+            memcpy(out_msg->data, s->buffer, s->total_len);
+            s->active = false;
+            return true;
+        }
+        return false;
+    }
+
+    // Case B: Continuation frame (frame_idx > 0)
+    for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
+        FastPacketSession *s = &rx_sessions[i];
+        if (s->active && s->source == src && s->pgn == pgn && s->seq_id == seq_id) {
+            if (frame_idx != s->next_frame) {
+                // Out-of-order or missed frame: abort sequence
+                s->active = false;
+                return false;
+            }
+
+            uint8_t remaining = s->total_len - s->bytes_received;
+            uint8_t copy_len  = (remaining < 7) ? remaining : 7;
+
+            memcpy(&s->buffer[s->bytes_received], &frame->data[1], copy_len);
+            s->bytes_received += copy_len;
+            s->next_frame++;
+            s->last_rx_ms = now_ms;
+
+            if (s->bytes_received >= s->total_len) {
+                out_msg->pgn         = pgn;
+                out_msg->source      = src;
+                out_msg->destination = dst;
+                out_msg->priority    = prio;
+                out_msg->length      = s->total_len;
+                memcpy(out_msg->data, s->buffer, s->total_len);
+                s->active = false;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    return false; // Orphan frame (missed Frame 0)
+}
+
+// --- 2. TRANSMITTING: Split Outgoing Message into CAN Frames ---
+
+/**
+ * Splits a full N2kMessage into 8-byte Fast Packet CAN frames and passes
+ * each frame to your hardware transmit callback.
+ */
+typedef bool (*CanTxCallback)(const CanFrame *frame);
+
+bool n2k_send_fast_packet(const N2kMessage *msg, CanTxCallback tx_func) {
+    if (msg->length == 0 || msg->length > N2K_FP_MAX_BYTES || !tx_func) {
+        return false;
+    }
+
+    uint32_t can_id = build_can_id(msg->priority, msg->pgn, msg->source, msg->destination);
+    uint8_t  seq    = tx_seq_counter;
+    tx_seq_counter  = (tx_seq_counter + 1) & 0x07; // Sequence counter wraps 0..7
+
+    CanFrame frame;
+    frame.can_id = can_id;
+    frame.dlc    = 8;
+
+    // Frame 0: [Seq|0], [Total Length], [6 bytes data...]
+    memset(frame.data, 0xFF, 8); // Pad unused bytes with 0xFF
+    frame.data[0] = (seq << 4) | 0x00;
+    frame.data[1] = msg->length;
+
+    uint8_t offset   = 0;
+    uint8_t copy_len = (msg->length < 6) ? msg->length : 6;
+    memcpy(&frame.data[2], msg->data, copy_len);
+    offset += copy_len;
+
+    if (!tx_func(&frame)) return false;
+
+    // Frames 1..N: [Seq|FrameIdx], [7 bytes data...]
+    uint8_t frame_idx = 1;
+    while (offset < msg->length) {
+        memset(frame.data, 0xFF, 8);
+        frame.data[0] = (seq << 4) | (frame_idx & 0x0F);
+
+        uint8_t rem = msg->length - offset;
+        copy_len    = (rem < 7) ? rem : 7;
+        memcpy(&frame.data[1], &msg->data[offset], copy_len);
+
+        if (!tx_func(&frame)) return false;
+
+        offset += copy_len;
+        frame_idx++;
+    }
+
+    return true;
+}
+
+// --- Example Usage (Loopback Test) ---
+
+static N2kMessage rx_out;
+static bool got_message = false;
+
+bool mock_can_bus_send(const CanFrame *f) {
+    printf("TX CAN ID: 0x%08X | Data:", f->can_id);
+    for (int i = 0; i < 8; i++) printf(" %02X", f->data[i]);
+    printf("\n");
+
+    // Feed directly into receiver to verify reassembly
+    if (n2k_receive_fast_packet(f, 100, &rx_out)) {
+        got_message = true;
+    }
+    return true;
+}
+
+int xxxmain(void) {
+    // Example: PGN 129029 (GNSS Position Data - 43 bytes)
+    N2kMessage tx_msg = {
+        .pgn         = 129029,
+        .source      = 22,
+        .destination = 0xFF,
+        .priority    = 3,
+        .length      = 20
+    };
+    for (uint8_t i = 0; i < tx_msg.length; i++) {
+        tx_msg.data[i] = i + 1;
+    }
+
+    n2k_send_fast_packet(&tx_msg, mock_can_bus_send);
+
+    if (got_message) {
+        printf("\nReassembled PGN %u (%u bytes) from Src %u:\n",
+               rx_out.pgn, rx_out.length, rx_out.source);
+        for (int i = 0; i < rx_out.length; i++) printf("%02X ", rx_out.data[i]);
+        printf("\n");
+    }
+    return 0;
+}
+
+// NMEA 2000 uses a CAN bus to communicate. A CAN bus frame can hold max 8 databytes. That is OK for simple messages,
+// but for bigger NMEA 2000 that is not enough.
+// This is solved by slicing the bigger message into smaller ones. These messages are called 'Fast Packets'.
+// So we have to make a distinction between 'Fast Packets' (that need to be stiched together) and 'Normal Packets'
+// that we can use directly.
+// Similar we need, on outgoing messages, to be able to slice the bigger message into 'Fast Packets'. Realize that
+// due to the nature of our application, we do not transmit 'big' NMES 2000 messages.
+
+// Returns true if the given PGN uses the NMEA 2000 Fast Packet protocol.
+bool n2k_is_fast_packet_pgn(uint32_t pgn) {
+    bool r = false;
+    if (pgn >= 130816 && pgn <= 131071) {
+        r = true;       // proprietary B (PDU2) Fast Packet range: 130816 - 131071 (0x1FF00 - 0x1FFFF)
+    } else {
+        switch(pgn) {
+            case 126208: // NMEA - Request / Command / Acknowledge Group Function
+            case 126464: // PGN List (Transmit and Receive)
+            case 126720: // Proprietary (Addressable / PDU1)
+            case 126983: // Alert
+            case 126984: // Alert Response
+            case 126985: // Alert Text
+            case 126986: // Alert Configuration
+            case 126987: // Alert Threshold
+            case 126988: // Alert Value
+            case 126996: // Product Information
+            case 126998: // Configuration Information
+            case 127233: // Man Overboard Notification (MOB)
+            case 127237: // Heading/Track Control
+            case 127489: // Engine Parameters  : Dynamic
+            case 127496: // Trip Parameters  : Vessel
+            case 127497: // Trip Parameters  : Engine
+            case 127498: // Engine Parameters  : Static
+            case 127503: // AC Input Status
+            case 127504: // AC Output Status
+            case 127506: // DC Detailed Status
+            case 127507: // Charger Status
+            case 127509: // Inverter Status
+            case 127510: // Charger Configuration Status
+            case 127511: // Inverter Configuration Status
+            case 127512: // AGS Configuration Status
+            case 127513: // Battery Configuration Status
+            case 127514: // AGS Status
+            case 128275: // Distance Log
+            case 128520: // Tracked Target Data
+            case 129029: // GNSS Position Data
+            case 129038: // AIS Class A Position Report
+            case 129039: // AIS Class B Position Report
+            case 129040: // AIS Class B Extended Position Report
+            case 129041: // AIS Aids to Navigation (AtoN) Report
+            case 129044: // Datum
+            case 129045: // User Datum
+            case 129284: // Navigation Data
+            case 129285: // Navigation - Route/WP Information
+            case 129301: // Time to/from Mark
+            case 129302: // Bearing and Distance between two Marks
+            case 129538: // GNSS Control Status
+            case 129540: // GNSS Sats in View
+            case 129541: // GPS Almanac Data
+            case 129542: // GNSS Pseudorange Noise Statistics
+            case 129545: // GNSS RAIM Output
+            case 129547: // GNSS Pseudorange Error Statistics
+            case 129549: // DGNSS Corrections
+            case 129551: // GNSS Differential Correction Receiver Signal
+            case 129556: // GLONASS Almanac Data
+            case 129792: // AIS DGNSS Broadcast Binary Message
+            case 129793: // AIS UTC and Date Report
+            case 129794: // AIS Class A Static and Voyage Related Data
+            case 129795: // AIS Addressed Binary Message
+            case 129796: // AIS Acknowledge
+            case 129797: // AIS Binary Broadcast Message
+            case 129798: // AIS SAR Aircraft Position Report
+            case 129800: // AIS UTC/Date Inquiry
+            case 129801: // AIS Addressed Safety Related Message
+            case 129802: // AIS Safety Related Broadcast Message
+            case 129803: // AIS Interrogation
+            case 129804: // AIS Assignment Mode Command
+            case 129805: // AIS Data Link Management Message
+            case 129806: // AIS Channel Management
+            case 129807: // AIS Group Assignment
+            case 129809: // AIS Class B Static Data Report  : Part A
+            case 129810: // AIS Class B Static Data Report  : Part B
+            case 130052: // Loran-C TD Data
+            case 130053: // Loran-C Range Data
+            case 130054: // Loran-C Signal Data
+            case 130060: // Label
+            case 130061: // Channel Source Configuration
+            case 130064: // Route and WP Service - Database List
+            case 130065: // Route and WP Service - Route List
+            case 130066: // Route and WP Service - Route/WP-List Attributes
+            case 130067: // Route and WP Service - Route - WP Name & Position
+            case 130068: // Route and WP Service - Route - WP Name
+            case 130069: // Route and WP Service - XTE Limit & Navigation Method
+            case 130070: // Route and WP Service - WP Comment
+            case 130071: // Route and WP Service - Route Comment
+            case 130072: // Route and WP Service - Database Comment
+            case 130073: // Route and WP Service - Radius of Turn
+            case 130074: // Route and WP Service - WP List - WP Name & Position
+            case 130320: // Tide Station Data
+            case 130321: // Salinity Station Data
+            case 130322: // Current Station Data
+            case 130323: // Meteorological Station Data
+            case 130324: // Moored Buoy Station Data
+            case 130567: // Watermaker Input Setting and Status
+            case 130576: // Small Craft Status
+            case 130577: // Direction Data
+            case 130578: // Vessel Speed Components
+                r = true;
+                break;
+            default:
+                r = false;
+                break;
+        }
+    }
+    return(r);
+}
+
+//
+// Universal RX handler: call this for EVERY incoming 29-bit CAN frame.
+// Automatically handles both 8-byte Single-Frame PGNs and Fast Packet PGNs.
+// Returns true when `out_msg` contains a complete, ready-to-parse NMEA 2000 message.
+//
+bool n2k_process_rx_frame(const CanFrame *frame, uint32_t now_ms, N2kMessage *out_msg) {
+    uint8_t prio, src, dst;
+    uint32_t pgn;
+    bool r;
+
+    parse_can_id(frame->can_id, &prio, &pgn, &src, &dst);
+
+    if (n2k_is_fast_packet_pgn(pgn)) {
+        r = n2k_receive_fast_packet(frame, now_ms, out_msg);
+    } else {
+        // Standard Single-Frame PGN (<= 8 bytes, no sequence/length header)
+        if (frame->dlc > 8) {
+            r = false;
+        } else {
+            out_msg->pgn = pgn;
+            out_msg->source = src;
+            out_msg->destination = dst;
+            out_msg->priority = prio;
+            out_msg->length = frame->dlc;
+            memcpy(out_msg->data, frame->data, frame->dlc);
+            r = true;
+        }
+    }
+    return(r);
+}
+
+//
+// Universal TX handler: automatically sends as Single-Frame or Fast Packet
+// based on the PGN lookup table.
+//
+bool n2k_send_message(const N2kMessage *msg, CanTxCallback tx_func) {
+    if (!tx_func) return false;
+
+    if (n2k_is_fast_packet_pgn(msg->pgn)) {
+        return n2k_send_fast_packet(msg, tx_func);
+    }
+
+    // Standard Single-Frame PGN
+    if (msg->length > 8) return false;
+
+    CanFrame frame;
+    frame.can_id = build_can_id(msg->priority, msg->pgn, msg->source, msg->destination);
+    frame.dlc = 8;
+    memset(frame.data, 0xFF, 8);
+    memcpy(frame.data, msg->data, msg->length);
+
+    return tx_func(&frame);
 }
 
 char *n2k_candump(char *asciibuffer, size_t a, const struct can_frame *f, size_t n) {
