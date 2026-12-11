@@ -20,7 +20,7 @@
 #include <arpa/inet.h>
 #include <limits.h>
 
-#define DEBUG
+//#define DEBUG
 
 /* notes on NMEA 2000 interfaces
     if you use a CANable interface (like i do), you will observe the phenomenon that when your CANable experiense a short power-down (<5sec, like
@@ -81,7 +81,6 @@ static uint64_t n2k_u64(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint8_t 
     return (uint64_t)b0 | ((uint64_t)b1 << 8) | ((uint64_t)b2 << 16) | ((uint64_t)b3 << 24) | ((uint64_t)b4 << 32) | ((uint64_t)b5 << 40) | ((uint64_t)b6 << 48) | ((uint64_t)b7 << 56);
 }
 
-#pragma region CB
 // her we put some routines to create a circular buffer
 
 // note: we do not use struc (define at compile time) because we want the CB o be able to handle
@@ -293,7 +292,6 @@ size_t CB_stale(CB *cb, time_t t) {
     }
     return(n);
 }
-#pragma endregion
 
 // === NMEA handler size definitions
 
@@ -302,13 +300,6 @@ size_t CB_stale(CB *cb, time_t t) {
 #define N2K_FP_TIMEOUT_MS  750      // Standard NMEA 2000 Fast Packet timeout
 
 // === NMEA structure definitions
-
-// Generic 29-bit CAN frame structure
-typedef struct {
-    uint32_t can_id;
-    uint8_t  dlc;
-    uint8_t  data[8];
-} CanFrame;
 
 // Reassembled NMEA 2000 message
 typedef struct {
@@ -332,8 +323,6 @@ typedef struct {
     uint32_t last_rx_ms;
     uint8_t  buffer[N2K_FP_MAX_BYTES];
 } FastPacketSession;
-
-// === NMEA Fast Packet Queu
 
 static FastPacketSession rx_sessions[N2K_FP_MAX_SESSIONS];
 static uint8_t tx_seq_counter = 0;
@@ -379,8 +368,11 @@ static uint32_t build_can_id(uint8_t prio, uint32_t pgn, uint8_t src, uint8_t ds
  * Feeds a single 8-byte Fast Packet CAN frame into the reassembler.
  * Returns true when a complete N2kMessage has been assembled into `out_msg`.
  */
-bool n2k_receive_fast_packet(const CanFrame *frame, uint32_t now_ms, N2kMessage *out_msg) {
-    if (frame->dlc < 2) return false;
+bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessage *out_msg) {
+    FastPacketSession *pFPS;
+    bool r = false;
+
+    if (frame->len < 2) return false;
 
     uint8_t  prio, src, dst;
     uint32_t pgn;
@@ -414,65 +406,71 @@ bool n2k_receive_fast_packet(const CanFrame *frame, uint32_t now_ms, N2kMessage 
         }
         if (slot == -1) return false; // Session table full
 
-        FastPacketSession *s = &rx_sessions[slot];
-        s->active         = true;
-        s->pgn            = pgn;
-        s->source         = src;
-        s->seq_id         = seq_id;
-        s->next_frame     = 1;
-        s->total_len      = total_len;
-        s->last_rx_ms     = now_ms;
+        pFPS = &rx_sessions[slot];
+        pFPS->active         = true;
+        pFPS->pgn            = pgn;
+        pFPS->source         = src;
+        pFPS->seq_id         = seq_id;
+        pFPS->next_frame     = 1;
+        pFPS->total_len      = total_len;
+        pFPS->last_rx_ms     = now_ms;
 
         uint8_t copy_len = (total_len < 6) ? total_len : 6;
-        memcpy(s->buffer, &frame->data[2], copy_len);
-        s->bytes_received = copy_len;
+        memcpy(pFPS->buffer, &frame->data[2], copy_len);
+        pFPS->bytes_received = copy_len;
 
         // Check if message fit entirely in Frame 0 (<= 6 bytes)
-        if (s->bytes_received >= s->total_len) {
+        if (pFPS->bytes_received >= pFPS->total_len) {
             out_msg->pgn         = pgn;
             out_msg->source      = src;
             out_msg->destination = dst;
             out_msg->priority    = prio;
-            out_msg->length      = s->total_len;
-            memcpy(out_msg->data, s->buffer, s->total_len);
-            s->active = false;
-            return true;
+            out_msg->length      = pFPS->total_len;
+            memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
+            pFPS->active = false;
+            r = true;
+            return(r);
+        } else {
+            r = false;
         }
         return false;
     }
 
     // Case B: Continuation frame (frame_idx > 0)
     for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
-        FastPacketSession *s = &rx_sessions[i];
-        if (s->active && s->source == src && s->pgn == pgn && s->seq_id == seq_id) {
-            if (frame_idx != s->next_frame) {
+        pFPS = &rx_sessions[i];
+        if (pFPS->active && (pFPS->source == src) && (pFPS->pgn == pgn) && (pFPS->seq_id == seq_id)) {
+            if (frame_idx != pFPS->next_frame) {
                 // Out-of-order or missed frame: abort sequence
-                s->active = false;
-                return false;
+                pFPS->active = false;
+                r = false;
+                return(r);
             }
 
-            uint8_t remaining = s->total_len - s->bytes_received;
+            uint8_t remaining = pFPS->total_len - pFPS->bytes_received;
             uint8_t copy_len  = (remaining < 7) ? remaining : 7;
 
-            memcpy(&s->buffer[s->bytes_received], &frame->data[1], copy_len);
-            s->bytes_received += copy_len;
-            s->next_frame++;
-            s->last_rx_ms = now_ms;
+            memcpy(&pFPS->buffer[pFPS->bytes_received], &frame->data[1], copy_len);
+            pFPS->bytes_received += copy_len;
+            pFPS->next_frame++;
+            pFPS->last_rx_ms = now_ms;
 
-            if (s->bytes_received >= s->total_len) {
+            if (pFPS->bytes_received >= pFPS->total_len) {
                 out_msg->pgn         = pgn;
                 out_msg->source      = src;
                 out_msg->destination = dst;
                 out_msg->priority    = prio;
-                out_msg->length      = s->total_len;
-                memcpy(out_msg->data, s->buffer, s->total_len);
-                s->active = false;
-                return true;
+                out_msg->length      = pFPS->total_len;
+                memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
+                pFPS->active = false;
+                r = true;
+                return(r);
+            } else {
+                r = false;
+                return(r);
             }
-            return false;
         }
     }
-
     return false; // Orphan frame (missed Frame 0)
 }
 
@@ -482,7 +480,7 @@ bool n2k_receive_fast_packet(const CanFrame *frame, uint32_t now_ms, N2kMessage 
  * Splits a full N2kMessage into 8-byte Fast Packet CAN frames and passes
  * each frame to your hardware transmit callback.
  */
-typedef bool (*CanTxCallback)(const CanFrame *frame);
+typedef bool (*CanTxCallback)(struct can_frame *frame);
 
 bool n2k_send_fast_packet(const N2kMessage *msg, CanTxCallback tx_func) {
     if (msg->length == 0 || msg->length > N2K_FP_MAX_BYTES || !tx_func) {
@@ -493,9 +491,9 @@ bool n2k_send_fast_packet(const N2kMessage *msg, CanTxCallback tx_func) {
     uint8_t  seq    = tx_seq_counter;
     tx_seq_counter  = (tx_seq_counter + 1) & 0x07; // Sequence counter wraps 0..7
 
-    CanFrame frame;
+    struct can_frame frame;
     frame.can_id = can_id;
-    frame.dlc    = 8;
+    frame.len = 8;
 
     // Frame 0: [Seq|0], [Total Length], [6 bytes data...]
     memset(frame.data, 0xFF, 8); // Pad unused bytes with 0xFF
@@ -533,7 +531,7 @@ bool n2k_send_fast_packet(const N2kMessage *msg, CanTxCallback tx_func) {
 static N2kMessage rx_out;
 static bool got_message = false;
 
-bool mock_can_bus_send(const CanFrame *f) {
+bool mock_can_bus_send(struct can_frame *f) {
     printf("TX CAN ID: 0x%08X | Data:", f->can_id);
     for (int i = 0; i < 8; i++) printf(" %02X", f->data[i]);
     printf("\n");
@@ -690,10 +688,10 @@ bool n2k_is_fast_packet_pgn(uint32_t pgn) {
 // Automatically handles both 8-byte Single-Frame PGNs and Fast Packet PGNs.
 // Returns true when `out_msg` contains a complete, ready-to-parse NMEA 2000 message.
 //
-bool n2k_process_rx_frame(const CanFrame *frame, uint32_t now_ms, N2kMessage *out_msg) {
+bool n2k_process_rx_frame(struct can_frame *frame, uint32_t now_ms, N2kMessage *out_msg) {
     uint8_t prio, src, dst;
     uint32_t pgn;
-    bool r;
+    bool r = false;
 
     parse_can_id(frame->can_id, &prio, &pgn, &src, &dst);
 
@@ -701,15 +699,15 @@ bool n2k_process_rx_frame(const CanFrame *frame, uint32_t now_ms, N2kMessage *ou
         r = n2k_receive_fast_packet(frame, now_ms, out_msg);
     } else {
         // Standard Single-Frame PGN (<= 8 bytes, no sequence/length header)
-        if (frame->dlc > 8) {
+        if (frame->len > 8) {
             r = false;
         } else {
             out_msg->pgn = pgn;
             out_msg->source = src;
             out_msg->destination = dst;
             out_msg->priority = prio;
-            out_msg->length = frame->dlc;
-            memcpy(out_msg->data, frame->data, frame->dlc);
+            out_msg->length = frame->len;
+            memcpy(out_msg->data, frame->data, frame->len);
             r = true;
         }
     }
@@ -721,62 +719,36 @@ bool n2k_process_rx_frame(const CanFrame *frame, uint32_t now_ms, N2kMessage *ou
 // based on the PGN lookup table.
 //
 bool n2k_send_message(const N2kMessage *msg, CanTxCallback tx_func) {
-    if (!tx_func) return false;
+    struct can_frame frame;
+    bool r = false;
 
-    if (n2k_is_fast_packet_pgn(msg->pgn)) {
-        return n2k_send_fast_packet(msg, tx_func);
+    if (tx_func) {
+        // CallBack specified
+        if (n2k_is_fast_packet_pgn(msg->pgn)) {
+            // Fast Packet, send multiple CAN frames
+            r = n2k_send_fast_packet(msg, tx_func);
+        } else {
+            // Standard Packet, send single frame
+            if (msg->length > 8) {
+                r = false; // CAN frame can not be more that 8 bytes
+            } else {
+                // build single frame
+                frame.can_id = build_can_id(msg->priority, msg->pgn, msg->source, msg->destination);
+                frame.len = 8;
+                memset(frame.data, 0xFF, 8);
+                memcpy(frame.data, msg->data, msg->length);
+                r = tx_func(&frame);
+            }
+        }
+    } else {
+        // CallBack not specified
+        r = false;
     }
-
-    // Standard Single-Frame PGN
-    if (msg->length > 8) return false;
-
-    CanFrame frame;
-    frame.can_id = build_can_id(msg->priority, msg->pgn, msg->source, msg->destination);
-    frame.dlc = 8;
-    memset(frame.data, 0xFF, 8);
-    memcpy(frame.data, msg->data, msg->length);
-
-    return tx_func(&frame);
+    return(r);
 }
 
 char *n2k_candump(char *asciibuffer, size_t a, const struct can_frame *f, size_t n) {
     return(byte2ascii(asciibuffer, a, (unsigned char *)f, n, BYTE2ASCII_SPACED));
-}
-
-/* NMEA2000 frames are send of the CAN bus. Some are short and fit in a single CAN frame. That is easy.
- * Other frames are big and are send in multiple packets, not nessecerily in the right order, also other frames might be received
- * in between. This is nore complex.
- * Other frames are not supported by us and are ignored.
- * Single frame NMEA2000 messages are not flagged as such. we need to check the PGN to see if they are 'short/single' or
- * 'non-short/muliple'.
- * For the time being we forget about the non-short/multiple messages and only support the short ones.
- */
-#define N2K_PACKETTYPE_UNDEFINED            0
-#define N2K_PACKETTYPE_CAN_MULTIFRAME       1
-#define N2K_PACKETTYPE_CAN_SINGLEFRAME      2
-static uint32_t n2k_fastpackettype(uint32_t pgn) {
-    switch (pgn) {
-        case 129029:
-        case 129284:
-            return(N2K_PACKETTYPE_CAN_MULTIFRAME);
-            break;
-        case 126992:
-        case 126993:
-        case 127245:
-        case 127250:
-        case 128259:
-        case 128267:
-        case 129025:
-        case 129026:
-        case 129283:
-        case 130306:
-        case 130316:
-            return(N2K_PACKETTYPE_CAN_SINGLEFRAME);
-            break;
-        default:
-            return(N2K_PACKETTYPE_UNDEFINED);
-            break;
-    }
 }
 
 //============================== PGN handling
@@ -787,12 +759,11 @@ static uint32_t n2k_fastpackettype(uint32_t pgn) {
  * byte 2-3     uint16  Date            days since 1970-01-01, 0xFFFF= unavailable
  * byte 4-7     uint32  Time            seconds past midnight (0.0001)
  */
-static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct can_frame *f)
-{
+static void parse_pgn_126992(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint16_t days    = ntohs(n2k_u16(f->data[3], f->data[2])); // days since 1970-01-01
-    uint32_t seconds = ntohl(n2k_u32(f->data[7], f->data[6],f->data[5], f->data[4])); // seconds since midnight * 1000
+    uint16_t days = ntohs(n2k_u16(M->data[3], M->data[2])); // days since 1970-01-01
+    uint32_t seconds = ntohl(n2k_u32(M->data[7], M->data[6], M->data[5], M->data[4])); // seconds since midnight * 1000
 
     pthread_mutex_lock(&g_data_mutex);
     g_n2kdata.boat.datetime.value.tTime = (time_t)(days * 86400 + seconds * 1e-4);
@@ -818,8 +789,7 @@ static void parse_pgn_126992(BGNET_CTRL *pCtrl, const struct can_frame *f)
  *                      bit 6-7         NMEA reserved, usually set to 0x03
  * byte 4-7     uint32  reserved        usually set to 0xFFFFFFFF 
  */
-static void parse_pgn_126993(BGNET_CTRL *pCtrl)
-{
+static void parse_pgn_126993(BGNET_CTRL *pCtrl) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
     CounterUp(&g_n2kdata.sys.heartbeat, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
@@ -837,14 +807,13 @@ static void parse_pgn_126993(BGNET_CTRL *pCtrl)
  * byte 4-5     int16   position        measured position, 0.0001 rad/bit, += starboard, -=port, 0x7FFF= unavailable
  * byte 6-7     uint8   reserved        usually set to 0xFFFF
  */
-static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct can_frame *f)
-{
+static void parse_pgn_127245(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    int16_t order_raw = (int16_t)ntohs(n2k_u16(f->data[3], f->data[2]));
+    int16_t order_raw = (int16_t)ntohs(n2k_u16(M->data[3], M->data[2]));
     double order_rad  = order_raw * 1e-4;  /* devide by 1000 to get rads */
 
-    int16_t rudder_raw = (int16_t)ntohs(n2k_u16(f->data[5], f->data[4]));
+    int16_t rudder_raw = (int16_t)ntohs(n2k_u16(M->data[5], M->data[4]));
     double rudder_rad  = rudder_raw * 1e-4;  /* devide by 1000 to get rads */
 
     if (order_raw == 0x7FFF) {
@@ -881,7 +850,7 @@ static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct can_frame *f)
         }
     }
 #ifdef DEBUG
-    log_debug("N2K 127245: instance %d, Order/Dir= %x, Order/Pos= %d, Actual/Pos %d [deg]", f->data[0], (f->data[1] & 0x03), (int)BGNET_RAD2DEG(order_rad), (int)BGNET_RAD2DEG(rudder_rad));
+    log_debug("N2K 127245: instance %d, Order/Dir= %x, Order/Pos= %d, Actual/Pos %d [deg]", M->data[0], (M->data[1] & 0x03), (int)BGNET_RAD2DEG(order_rad), (int)BGNET_RAD2DEG(rudder_rad));
 #endif
 }
 
@@ -893,13 +862,12 @@ static void parse_pgn_127245(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 7       uint8   bits 0-1        Heading Sensor Reference (True, Magnetic or Dead Reckoning)
  *                      bits 2-7        Reserved (usually set to 0x1F)
  */
-static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct can_frame *f)
-{
+static void parse_pgn_127250(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    u_int16_t compass_raw = ntohs(n2k_i16(f->data[2], f->data[1])); // heading, magnetic, range 0-2PI rad, 0-359 Deg
-    int16_t deviation_raw = (int16_t)ntohs(n2k_i16(f->data[4], f->data[3])); // deviation, range -PI-+PI, -180/+180 Deg
-    int16_t variation_raw = (int16_t)ntohs(n2k_i16(f->data[6], f->data[5])); // deviation, range -PI-+PI, -180/+180 Deg
+    u_int16_t compass_raw = ntohs(n2k_i16(M->data[2], M->data[1])); // heading, magnetic, range 0-2PI rad, 0-359 Deg
+    int16_t deviation_raw = (int16_t)ntohs(n2k_i16(M->data[4], M->data[3])); // deviation, range -PI-+PI, -180/+180 Deg
+    int16_t variation_raw = (int16_t)ntohs(n2k_i16(M->data[6], M->data[5])); // deviation, range -PI-+PI, -180/+180 Deg
 
     double compass = 0.0;
     double deviation = 0.0;
@@ -966,11 +934,10 @@ static void parse_pgn_127250(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 6-7     uint16  bit 0-4         direction indicator
  *                      bit 5-15        reserved (usually set to 0x0FFF)
  */
-static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct can_frame *f)
-{
+static void parse_pgn_128259(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint16_t stw_raw = ntohs(n2k_u16(f->data[2], f->data[1]));
+    uint16_t stw_raw = ntohs(n2k_u16(M->data[2], M->data[1]));
 
     if (stw_raw == 0xFFFF) {
         // no data do not update
@@ -1004,12 +971,11 @@ static void parse_pgn_128259(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 5-6     int16   Offset          Positive= transducer to waterline, Negative= trancducer to keel (0.01 m)
  * byte 7       uint8   Max Range       Maximum detectable range (10.0 m, 0xFF= Unavailable)
  */
-static void parse_pgn_128267(BGNET_CTRL *pCtrl, const struct can_frame *f)
-{
+static void parse_pgn_128267(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint32_t depth_raw  = ntohl(n2k_u32(f->data[4], f->data[3], f->data[2], f->data[1]));
-    uint16_t offset_raw = ntohs(n2k_u16(f->data[6], f->data[5]));
+    uint32_t depth_raw  = ntohl(n2k_u32(M->data[4], M->data[3], M->data[2], M->data[1]));
+    uint16_t offset_raw = ntohs(n2k_u16(M->data[6], M->data[5]));
 
     if ((depth_raw == 0xFFFFFFFF) | (offset_raw == 0x7FFF)) {
         // no data do not update
@@ -1036,12 +1002,11 @@ static void parse_pgn_128267(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 0-3     int32   LAT             Latitude (0.0000001 degrees)
  * byte 4-7     int32   LON             Longitude (0.0000001 degrees)
  */
-static void parse_pgn_129025(BGNET_CTRL *pCtrl, const struct can_frame *f)
-{
+static void parse_pgn_129025(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    int32_t lat_raw = (int32_t)ntohl(n2k_u32(f->data[3], f->data[2], f->data[1], f->data[0]));
-    int32_t lon_raw = (int32_t)ntohl(n2k_u32(f->data[7], f->data[6], f->data[5], f->data[4]));
+    int32_t lat_raw = (int32_t)ntohl(n2k_u32(M->data[3], M->data[2], M->data[1], M->data[0]));
+    int32_t lon_raw = (int32_t)ntohl(n2k_u32(M->data[7], M->data[6], M->data[5], M->data[4]));
 
     if (lat_raw == 0x7FFFFFFF || lon_raw == 0x7FFFFFFF) {
         // no data do not update
@@ -1074,12 +1039,11 @@ static void parse_pgn_129025(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 4-5     uint16  SOG             Speed Over Ground (0.01 m/s)
  * byte 6-7     uint16  Reserved        Usually set to 0xFFFF
  */
-static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct can_frame *f)
-{
+static void parse_pgn_129026(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint16_t cog_raw = ntohs(n2k_u16(f->data[3], f->data[2])); /* 0.0001 radians */
-    uint16_t sog_raw = ntohs(n2k_u16(f->data[5], f->data[4])); /* 0.01 m/s */
+    uint16_t cog_raw = ntohs(n2k_u16(M->data[3], M->data[2])); /* 0.0001 radians */
+    uint16_t sog_raw = ntohs(n2k_u16(M->data[5], M->data[4])); /* 0.01 m/s */
 
     if (cog_raw == 0xFFFF) {
         // no data do not update
@@ -1132,12 +1096,11 @@ static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct can_frame *f)
  *   byte+1/2   uint16  station type    0xF000 (Type), 0x0FFF (station ID)
  *   byte+3/4   uint16  age correction  uint16, age of correction, 0.01sec
  */
-static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
-{
+static void parse_pgn_129029(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint16_t day_raw = ntohs(n2k_u16(f->data[2], f->data[1]));
-    uint32_t sec_raw = ntohl(n2k_u32(f->data[6], f->data[5],f->data[4], f->data[3]));
+    uint16_t day_raw = ntohs(n2k_u16(M->data[2], M->data[1]));
+    uint32_t sec_raw = ntohl(n2k_u32(M->data[6], M->data[5], M->data[4], M->data[3]));
 
     if ((day_raw == 0xFFFF) | (sec_raw == 0xFFFFFFFF)) {
         // no data do not update
@@ -1150,7 +1113,7 @@ static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
 #endif
     }
 
-    int64_t alt_raw = (int64_t)n2k_u64(f->data[30], f->data[29], f->data[28], f->data[27], f->data[26], f->data[25], f->data[24], f->data[23]);
+    int64_t alt_raw = (int64_t)le64toh(n2k_u64(M->data[30], M->data[29], M->data[28], M->data[27], M->data[26], M->data[25], M->data[24], M->data[23]));
 
     if (alt_raw == 0x7FFFFFFFFFFFFFFF) {
         // no data do not update
@@ -1162,7 +1125,7 @@ static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
         CounterUp(&g_n2kdata.pos.alt.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
         pthread_mutex_unlock(&g_data_mutex);
 #ifdef DEBUG
-        log_debug("N2K 129029: ALT=%.4f M (0x%X), Type= 0x%02X, Integrety= 0x%02X, SVs= 0x%02X, #= 0x%02X", alt, alt_raw, f->data[31], f->data[32], f->data[33], f->data[42]);
+        log_debug("N2K 129029: ALT=%.4f M (0x%X), Type= 0x%02X, Integrety= 0x%02X, SVs= 0x%02X, #= 0x%02X", alt, alt_raw, M->data[31], M->data[32], M->data[33], M->data[42]);
 #endif
     }
 }
@@ -1174,11 +1137,10 @@ static void parse_pgn_129029(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  * byte 2-5     XTE (int32, 0.01m, <0= Steer RIGHT, >0= Steer LEFT)
  * byte 6-7     NMEA Reserved (uint16, typically 0xFFFF)
  */
-static void parse_pgn_129283(BGNET_CTRL *pCtrl, const struct can_frame *f)
-{
+static void parse_pgn_129283(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    int32_t xte_raw = (int32_t)n2k_u32(f->data[2], f->data[3], f->data[4], f->data[5]);
+    int32_t xte_raw = (int32_t)ntohl(n2k_u32(M->data[5], M->data[4], M->data[3], M->data[2]));
 
     if (xte_raw == 0x7FFF) {
         // no data do not update
@@ -1209,15 +1171,14 @@ static void parse_pgn_129283(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 28-31   Destination Waypoint longiture (1e-7 deg (+=East, -=West, 0x7FFFFFFF= Unavailable)
  * byte 32-33   Waypoint Closing Velocity (0.01 m/s, +=approaching, -=moving away, 0x7FFF= Unavailable)
  */
-static void parse_pgn_129284(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
-{
+static void parse_pgn_129284(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint32_t wpd_raw = n2k_u32(f->data[1], f->data[2], f->data[3], f->data[4]);
-    uint8_t ref_raw = f->data[5];
-    uint16_t wpb_raw = n2k_u16(f->data[14], f->data[15]);
-    uint32_t wpoid_raw = n2k_u32(f->data[16], f->data[17], f->data[18], f->data[19]);
-    uint32_t wpdid_raw = n2k_u32(f->data[20], f->data[21], f->data[22], f->data[23]);
+    uint32_t wpd_raw = ntohl(n2k_u32(M->data[4], M->data[3], M->data[2], M->data[1]));
+    uint8_t ref_raw = M->data[5];
+    uint16_t wpb_raw = ntohs(n2k_u16(M->data[15], M->data[14]));
+    uint32_t wpoid_raw = ntohl(n2k_u32(M->data[19], M->data[18], M->data[17], M->data[16]));
+    uint32_t wpdid_raw = ntohl(n2k_u32(M->data[23], M->data[22], M->data[21], M->data[20]));
 
     // our navigation only works with TRUE courses & distances
     switch (ref_raw & 0x03) {
@@ -1272,13 +1233,12 @@ static void parse_pgn_129284(BGNET_CTRL *pCtrl, const struct canfd_frame *f)
  *   2 = Apparent
  *   3 = True (water)
  */
-static void parse_pgn_130306(BGNET_CTRL *pCtrl, const struct can_frame *f)
-{
+static void parse_pgn_130306(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint8_t ref      = f->data[0] & 0x07;
-    uint16_t speed_r = n2k_u16(f->data[1], f->data[2]);
-    uint16_t angle_r = n2k_u16(f->data[3], f->data[4]);
+    uint8_t ref      = M->data[0] & 0x07;
+    uint16_t speed_r = ntohs(n2k_u16(M->data[2], M->data[1]));
+    uint16_t angle_r = ntohs(n2k_u16(M->data[4], M->data[3]));
 
     if (speed_r == 0xFFFF || angle_r == 0xFFFF) {
         // no data do not update
@@ -1309,8 +1269,9 @@ static void parse_pgn_130306(BGNET_CTRL *pCtrl, const struct can_frame *f)
                 break;
         }
         pthread_mutex_unlock(&g_data_mutex);
-
+#ifdef DEBUG
         log_debug("N2K 130306: ref=%u speed=%.2f m/s angle=%.4f rad", ref, speed, angle);
+#endif
     }
 }
 /* 130316 - Temperature data (in Kelvin)
@@ -1320,12 +1281,11 @@ static void parse_pgn_130306(BGNET_CTRL *pCtrl, const struct can_frame *f)
  * byte 3-6     Measurement     long interger (1=0.001K)
  * byte 7       Setpoint        reseved (0xFF) or used by thermostat
  */
-static void parse_pgn_130316(BGNET_CTRL *pCtrl, const struct can_frame *f)
-{
+static void parse_pgn_130316(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint8_t source           = f->data[2] & 0x07;
-    uint32_t temperature_raw = ntohl(n2k_u32(f->data[6], f->data[5],f->data[4], f->data[3]));
+    uint8_t source           = M->data[2] & 0x07;
+    uint32_t temperature_raw = ntohl(n2k_u32(M->data[6], M->data[5], M->data[4], M->data[3]));
 
     if (temperature_raw == 0xFFFFFFFF) {
         // no data do not update
@@ -1338,7 +1298,9 @@ static void parse_pgn_130316(BGNET_CTRL *pCtrl, const struct can_frame *f)
                 g_n2kdata.boat.seatemp.source = BGN_SOURCE_NMEA;
                 CounterUp(&g_n2kdata.boat.seatemp.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                 pthread_mutex_unlock(&g_data_mutex);
+#ifdef DEBUG
                 log_debug("N2K 130316: Temperature: source= seawater, Measurement= %.1f DegC", temperature);
+#endif
                 break;
             case 1: // outside air
                 pthread_mutex_lock(&g_data_mutex);
@@ -1346,10 +1308,12 @@ static void parse_pgn_130316(BGNET_CTRL *pCtrl, const struct can_frame *f)
                 g_n2kdata.wind.airtemp.source = BGN_SOURCE_NMEA;
                 CounterUp(&g_n2kdata.wind.airtemp.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                 pthread_mutex_unlock(&g_data_mutex);
+#ifdef DEBUG
                 log_debug("N2K 130316: Temperature: source= outside air, Measurement= %.1f DegC", temperature);
+#endif
                 break;
             default:
-                log_debug("N2K 130316: Temperature: source= 0x%02X, Measurement= %.1f DegC", source, temperature);
+                log_error("N2K 130316: Temperature: source= 0x%02X unknown, Measurement= %.1f DegC", source, temperature);
                 break;
         }
     }
@@ -1405,9 +1369,17 @@ void *nmea2000_thread(void *arg)
     // warning: there are different types of frames, the sort ones (can_frame) and the big ones (canfd_frame)
     // we might receive big ones, so do not use the small one
     struct can_frame can_frame;
-    struct canfd_frame nmea2000_frame;
+
+    N2kMessage NMEA2000_Rx;
+    uint32_t now_ms;
+    struct timespec tTS;
 
     while (g_running) {
+        // get current msec time
+         clock_gettime(CLOCK_REALTIME, &tTS);
+         now_ms = (tTS.tv_sec * 1e3) + (tTS.tv_nsec / 1e3);
+
+        // read from CANbus
         int n = read(s, &can_frame, sizeof(can_frame));
         if (n < 0) {
             switch (errno) {
@@ -1425,48 +1397,33 @@ void *nmea2000_thread(void *arg)
                     log_error("CAN bus: Receive buffer overflow, received %d bytes", n);
                 } else {
                     // this must be safe to handle
-                    char asciibuffer[256];
 #ifdef DEBUG
+                    char asciibuffer[256];
                     log_debug("%s", n2k_candump(asciibuffer, sizeof(asciibuffer), &can_frame, n));
 #endif
-                    // Extract PGN from 29-bit ID: bits 8..25 */
-                    uint32_t pgn = (can_frame.can_id >> 8) & 0x1FFFF;
-                    // check what type of message we have at hand.
-                    switch (n2k_fastpackettype(pgn)) {
-                        case N2K_PACKETTYPE_UNDEFINED:
-                            log_info("NMEA2000: Undefined frame received, PGN %d", pgn);
-                            break;
-                        case N2K_PACKETTYPE_CAN_MULTIFRAME:
-                            // warning: this does not work yet
-                            log_info("NMEA2000: Unhandled multi-packet frame received, PGN %d", pgn);
-                            memcpy(&nmea2000_frame, &can_frame, n);
-                            switch (pgn) {
-                                case 129029: parse_pgn_129029(pCtrl, &nmea2000_frame); break;   // GNSS - DATE/TIME/LON/LAT/ALT (can not be handled by NETWORK devices, used for NMEA0183 output)
-                                case 129284: parse_pgn_129284(pCtrl, &nmea2000_frame); break;   // NAV data
-                                // the default should never be encountered
-                                default: log_error("NMEA2000: NMEA Frame not handled, PGN %d", pgn); break;
-                            }
-                            break;
-                        case N2K_PACKETTYPE_CAN_SINGLEFRAME:
-                            // single frame NMEA2000 message
-                            switch (pgn) {
-                                case 126992: parse_pgn_126992(pCtrl, &can_frame); break;   // system time
-                                case 126993: parse_pgn_126993(pCtrl); break;               // heartbeat, no data
-                                case 127245: parse_pgn_127245(pCtrl, &can_frame); break;   // Rudder position and Commands
-                                case 127250: parse_pgn_127250(pCtrl, &can_frame); break;   // Compass and Deviation
-                                case 128259: parse_pgn_128259(pCtrl, &can_frame); break;   // Speed - STW
-                                case 128267: parse_pgn_128267(pCtrl, &can_frame); break;   // Depth
-                                case 129025: parse_pgn_129025(pCtrl, &can_frame); break;   // GPS - LAT/LON (can not be handled by NETWORK devices, used for NMEA0183 output)
-                                case 129026: parse_pgn_129026(pCtrl, &can_frame); break;   // GPS - COG/SOG (only SOG handled by NETWORK, others also used for NMEA0183 output)
-                                case 129283: parse_pgn_129283(pCtrl, &can_frame); break;   // XTE
-                                case 130306: parse_pgn_130306(pCtrl, &can_frame); break;   // Wind - AWS/AWA/TWS/TWA
-                                case 130316: parse_pgn_130316(pCtrl, &can_frame); break;   // Temperature (seawater, air)
-                                // the default should never be encountered
-                                default: log_error("NMEA2000: NMEA Frame not handled, PGN %d", pgn); break;
-                            }
-                            break;
+                    if (n2k_process_rx_frame(&can_frame, now_ms, &NMEA2000_Rx)) {
+                        // NMEA2000 message received (single frame or multi-frame complete                        
+                        CounterUp(&g_n2kdata.sys.frame, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+                        switch(NMEA2000_Rx.pgn) {
+                            case 126992: parse_pgn_126992(pCtrl, &NMEA2000_Rx); break;   // system time
+                            case 126993: parse_pgn_126993(pCtrl); break;                 // heartbeat, no data
+                            case 127245: parse_pgn_127245(pCtrl, &NMEA2000_Rx); break;   // Rudder position and Commands
+                            case 127250: parse_pgn_127250(pCtrl, &NMEA2000_Rx); break;   // Compass and Deviation
+                            case 128259: parse_pgn_128259(pCtrl, &NMEA2000_Rx); break;   // Speed - STW
+                            case 128267: parse_pgn_128267(pCtrl, &NMEA2000_Rx); break;   // Depth
+                            case 129025: parse_pgn_129025(pCtrl, &NMEA2000_Rx); break;   // GPS - LAT/LON (can not be handled by NETWORK devices, used for NMEA0183 output)
+                            case 129026: parse_pgn_129026(pCtrl, &NMEA2000_Rx); break;   // GPS - COG/SOG (only SOG handled by NETWORK, others also used for NMEA0183 output)
+                            case 129029: parse_pgn_129029(pCtrl, &NMEA2000_Rx); break;   // GNSS - DATE/TIME/LON/LAT/ALT (can not be handled by NETWORK devices, used for NMEA0183 output)
+                            case 129283: parse_pgn_129283(pCtrl, &NMEA2000_Rx); break;   // XTE
+                            case 129284: parse_pgn_129284(pCtrl, &NMEA2000_Rx); break;   // NAV data
+                            case 130306: parse_pgn_130306(pCtrl, &NMEA2000_Rx); break;   // Wind - AWS/AWA/TWS/TWA
+                            case 130316: parse_pgn_130316(pCtrl, &NMEA2000_Rx); break;   // Temperature (seawater, air)
+                            // the default should never be encountered
+                            default: log_error("NMEA2000: NMEA Frame not handled, PGN %d", NMEA2000_Rx.pgn); break;
+                        }
+                    } else {
+                        // CAN frame received, No NMEA 2000 message ready
                     }
-                    CounterUp(&g_n2kdata.sys.frame, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                 }
             } else {
                 // no data received from device
