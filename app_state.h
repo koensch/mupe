@@ -17,8 +17,13 @@
 #define SEC5            5       // sleep 5 sec
 
 // generic defines
-// convert double to int/long (roundup/rounddown)
+// convert double to int/long (roundup/rounddown with 0, 1 or 2 decimals)
+// warning, the rounding of might result a number that can not be accurately represented as a
+// numerical value as a power of 10. You might still get rounding errors.
 #define BGNET_DTOIROUND0(d)                 ((int)(d>0?d+0.5:d-0.5))
+#define BGNET_DTOIROUND1(d)                 ((int)((d>0?(d*10.0)+0.5:(d*10.0)-0.5))/10.0)
+#define BGNET_DTOIROUND2(d)                 ((int)((d>0?(d*100.0)+0.5:(d*100.0)-0.5))/100.0)
+
 // convert int/long to double
 #define BGNET_ITOD(i)                       ((double)i)
 // if we need PI

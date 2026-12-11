@@ -645,7 +645,7 @@ static void parse_pgn_129026(BGNET_CTRL *pCtrl, const struct can_frame *f)
     if (sog_raw == 0xFFFF) {
         // no data do not update
     } else {
-        double sog_KT = BGNET_MS2KT(sog_raw * 1e-2); // convert m/s to KT
+        double sog_KT = BGNET_DTOIROUND1(BGNET_MS2KT(sog_raw * 1e-2)); // convert m/s to KT
         pthread_mutex_lock(&g_data_mutex);
         g_n2kdata.pos.sog.value.dValue = sog_KT;
         g_n2kdata.pos.sog.source = BGN_SOURCE_NMEA;

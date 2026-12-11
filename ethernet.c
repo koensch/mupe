@@ -17,7 +17,7 @@ static int setup_tcp_socket(const Config *cfg, int *sockfd)
 {
     *sockfd = socket(AF_INET, SOCK_STREAM, 0);
     if (*sockfd < 0) {
-        log_error("TCP socket: %s", strerror(errno));
+        log_error("ethernet/TCP socket(): %s", strerror(errno));
         return -1;
     }
 
@@ -27,18 +27,18 @@ static int setup_tcp_socket(const Config *cfg, int *sockfd)
     addr.sin_port   = htons(cfg->ethernet.remote_port);
 
     if (inet_pton(AF_INET, cfg->ethernet.remote_ip, &addr.sin_addr) <= 0) {
-        log_error("inet_pton: %s", strerror(errno));
+        log_error("ethernet/TCP inet_pton(): %s", strerror(errno));
         close(*sockfd);
         return -1;
     }
 
     if (connect(*sockfd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        log_error("connect: %s", strerror(errno));
+        log_error("ethernet/TCP connect(): %s", strerror(errno));
         close(*sockfd);
         return -1;
     }
 
-    log_info("Ethernet TCP connected to %s:%d", cfg->ethernet.remote_ip, cfg->ethernet.remote_port);
+    log_info("Ethernet/TCP ready: %s:%d", cfg->ethernet.remote_ip, cfg->ethernet.remote_port);
     return 0;
 }
 
@@ -46,7 +46,7 @@ static int setup_udp_socket(const Config *cfg, int *sockfd, struct sockaddr_in *
 {
     *sockfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (*sockfd < 0) {
-        log_error("UDP socket: %s", strerror(errno));
+        log_error("ethernet/UDP socket(): %s", strerror(errno));
         return -1;
     }
 
@@ -55,12 +55,12 @@ static int setup_udp_socket(const Config *cfg, int *sockfd, struct sockaddr_in *
     remote->sin_port   = htons(cfg->ethernet.remote_port);
 
     if (inet_pton(AF_INET, cfg->ethernet.remote_ip, &remote->sin_addr) <= 0) {
-        log_error("inet_pton: %s", strerror(errno));
+        log_error("ethernet/UDP inet_pton(): %s", strerror(errno));
         close(*sockfd);
         return -1;
     }
 
-    log_info("Ethernet UDP ready to %s:%d", cfg->ethernet.remote_ip, cfg->ethernet.remote_port);
+    log_info("Ethernet/UDP ready: %s:%d", cfg->ethernet.remote_ip, cfg->ethernet.remote_port);
     return 0;
 }
 
