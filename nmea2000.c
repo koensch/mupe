@@ -295,9 +295,13 @@ size_t CB_stale(CB *cb, time_t t) {
 }
 #pragma endregion
 
-#define N2K_FP_MAX_BYTES   223
-#define N2K_FP_MAX_SESSIONS 8   // Max simultaneous incoming multi-frame messages
-#define N2K_FP_TIMEOUT_MS  750  // Standard NMEA 2000 Fast Packet timeout
+// === NMEA handler size definitions
+
+#define N2K_FP_MAX_BYTES   223      // Max data size of NMEA 2000 Fast Packet
+#define N2K_FP_MAX_SESSIONS 8       // Max simultaneous incoming multi-frame messages
+#define N2K_FP_TIMEOUT_MS  750      // Standard NMEA 2000 Fast Packet timeout
+
+// === NMEA structure definitions
 
 // Generic 29-bit CAN frame structure
 typedef struct {
@@ -329,11 +333,14 @@ typedef struct {
     uint8_t  buffer[N2K_FP_MAX_BYTES];
 } FastPacketSession;
 
+// === NMEA Fast Packet Queu
+
 static FastPacketSession rx_sessions[N2K_FP_MAX_SESSIONS];
 static uint8_t tx_seq_counter = 0;
 
-// --- CAN ID Helpers (ISO 11783 / J1939 / NMEA 2000) ---
+// === CAN ID Helpers (ISO 11783 / J1939 / NMEA 2000) ---
 
+// split a can_id into individual elements
 static void parse_can_id(uint32_t can_id, uint8_t *prio, uint32_t *pgn, uint8_t *src, uint8_t *dst) {
     *prio = (can_id >> 26) & 0x07;
     *src  = can_id & 0xFF;
@@ -353,6 +360,7 @@ static void parse_can_id(uint32_t can_id, uint8_t *prio, uint32_t *pgn, uint8_t 
     }
 }
 
+// buid a can_id from individual elements
 static uint32_t build_can_id(uint8_t prio, uint32_t pgn, uint8_t src, uint8_t dst) {
     uint8_t dp = (pgn >> 16) & 0x01;
     uint8_t pf = (pgn >> 8)  & 0xFF;
@@ -365,7 +373,7 @@ static uint32_t build_can_id(uint8_t prio, uint32_t pgn, uint8_t src, uint8_t ds
            (uint32_t)src;
 }
 
-// --- 1. RECEIVING: Reassemble Incoming CAN Frames ---
+// === NMEA RECEIVING - Reassemble Incoming CAN Frames
 
 /**
  * Feeds a single 8-byte Fast Packet CAN frame into the reassembler.
@@ -468,7 +476,7 @@ bool n2k_receive_fast_packet(const CanFrame *frame, uint32_t now_ms, N2kMessage 
     return false; // Orphan frame (missed Frame 0)
 }
 
-// --- 2. TRANSMITTING: Split Outgoing Message into CAN Frames ---
+// === NMEA TRANSMITTING - Split Outgoing Message into CAN Frames
 
 /**
  * Splits a full N2kMessage into 8-byte Fast Packet CAN frames and passes
@@ -537,7 +545,7 @@ bool mock_can_bus_send(const CanFrame *f) {
     return true;
 }
 
-int xxxmain(void) {
+int mock_send(void) {
     // Example: PGN 129029 (GNSS Position Data - 43 bytes)
     N2kMessage tx_msg = {
         .pgn         = 129029,
