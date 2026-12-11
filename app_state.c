@@ -66,7 +66,7 @@ void app_state_init(void)
 
     // initialize every individual data item
     CounterInit(&g_n2kdata.sys.heartbeat, t);
-    CounterInit(&g_n2kdata.sys.frame, t);
+    CounterInit(&g_n2kdata.sys.nmea2000, t);
     CounterInit(&g_n2kdata.sys.pgn, t);
 
     NMEAinit(&g_n2kdata.pos.lat, t);

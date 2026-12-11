@@ -1403,7 +1403,7 @@ void *nmea2000_thread(void *arg)
 #endif
                     if (n2k_process_rx_frame(&can_frame, now_ms, &NMEA2000_Rx)) {
                         // NMEA2000 message received (single frame or multi-frame complete                        
-                        CounterUp(&g_n2kdata.sys.frame, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+                        CounterUp(&g_n2kdata.sys.nmea2000, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                         switch(NMEA2000_Rx.pgn) {
                             case 126992: parse_pgn_126992(pCtrl, &NMEA2000_Rx); break;   // system time
                             case 126993: parse_pgn_126993(pCtrl); break;                 // heartbeat, no data

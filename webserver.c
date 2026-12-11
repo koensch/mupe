@@ -1391,9 +1391,9 @@ static char* html_NMEA_row(char *Buffer) {
     time(&t);
 
 
-    snprintf(cLine, sizeof(cLine), cNMEARowS, "CAN bus", "Frames received", "-", "-", g_n2kdata.sys.frame.iCounter, (t - g_n2kdata.sys.frame.tTimestamp), strSource(cSource, BGN_SOURCE_NMEA), "");
+    snprintf(cLine, sizeof(cLine), cNMEARowS, "NMEA2000 bus", "Messages received", "-", "-", g_n2kdata.sys.nmea2000.iCounter, (t - g_n2kdata.sys.nmea2000.tTimestamp), strSource(cSource, BGN_SOURCE_NMEA), "");
     strcat(Buffer, cLine);
-    snprintf(cLine, sizeof(cLine), cNMEARowS, "CAN bus", "Supported PGN Frames received", "-", "-", g_n2kdata.sys.pgn.iCounter, (t - g_n2kdata.sys.pgn.tTimestamp), strSource(cSource, BGN_SOURCE_NMEA), "");
+    snprintf(cLine, sizeof(cLine), cNMEARowS, "NMEA2000 bus", "Supported PGN's received", "-", "-", g_n2kdata.sys.pgn.iCounter, (t - g_n2kdata.sys.pgn.tTimestamp), strSource(cSource, BGN_SOURCE_NMEA), "");
     strcat(Buffer, cLine);
 
     struct tm *ptmInfo;
