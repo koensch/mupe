@@ -408,10 +408,10 @@ void *nmea0183_thread(void *arg)
 
         // buffers for NMEA sentences, max 82 characters, we add 1 for the null byte (internal only)
         char NMEA_Rx1[BGNET_NMEA0183_SIZE+1], NMEA_Tx1[BGNET_NMEA0183_SIZE+1], NMEA_Rx2[BGNET_NMEA0183_SIZE+1], NMEA_Tx2[BGNET_NMEA0183_SIZE+1];
-        memset(NMEA_Rx1, 0, BGNET_NMEA0183_SIZE+1);
-        memset(NMEA_Tx1, 0, BGNET_NMEA0183_SIZE+1);
-        memset(NMEA_Rx2, 0, BGNET_NMEA0183_SIZE+1);
-        memset(NMEA_Tx2, 0, BGNET_NMEA0183_SIZE+1);
+        memset(NMEA_Rx1, 0, sizeof(NMEA_Rx1));
+        memset(NMEA_Tx1, 0, sizeof(NMEA_Tx1));
+        memset(NMEA_Rx2, 0, sizeof(NMEA_Rx2));
+        memset(NMEA_Tx2, 0, sizeof(NMEA_Tx2));
         size_t nRx1 = 0, nTx1 = 0, nRx2 = 0, nTx2 = 0;
 
         while (g_running) {

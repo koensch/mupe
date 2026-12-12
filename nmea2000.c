@@ -1269,10 +1269,14 @@ static void parse_pgn_129284(BGNET_CTRL *pCtrl, N2kMessage *M) {
             if (wpdid_raw == 0xFFFFFFFF) {
                 // no data do not update
             } else{
-                // NMEA 2000 transmits a "Waypoint Number" (in range from 0x00000000-0xFFFFFFFF) that we need to convert to a ASCII string.
-                // In the target we only have space for 12 characters (including the NULL byte)
-                // We use the remainder, so we get a truncated value in range 00..00 to 99..99 (with leading 0's). When received by PILOT,
-                // it will use the last 4 characters in the NETWORK system only.
+                // NMEA 2000 transmits a "Waypoint Number" (in range from 0x00000000-0xFFFFFFFF). NMEA 0183 and BGNET uses ASCII characters;
+                // In the 'storage' object we have a limit of 12 characters, including the terminating NULL.
+                // With the % function we isolate the right-most 11 chracters from the NMEA 2000 message, so what we receive is in range of
+                // 00000000000-99999999999 that we convert to a ASCII string.
+                // In NMEA 0183 there is no hard limit other than the maximum number of bytes in the whole sentence. Using up to 11 characters
+                // seems reasonable.
+                // In BGNET, the WPID is abbrivated to the last 4 characters by PILOT. In the channel for this protocol is only space for 4.
+                // My advise: do not overplay your hand by using large WPID's. Using too much characters will bite you.
                 snprintf(g_n2kdata.pos.wpdid.value.cString, BGNET_SAFECOPY_MAX, "%011ld", (wpdid_raw%100000000000));
                 g_n2kdata.pos.wpdid.source = BGN_SOURCE_NMEA;
                 CounterUp(&g_n2kdata.pos.wpdid.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
@@ -1457,10 +1461,10 @@ void *nmea2000_thread(void *arg)
                 } else {
                     // this must be safe to handle
                     if (n2k_process_rx_frame(&can_frame, now_ms, &NMEA2000_Rx)) {
-//#ifdef DEBUG
+#ifdef DEBUG
                         char asciibuffer[100 + N2K_FP_MAX_BYTES * BYTE2ASCII_SPACED];
                         log_debug("%s", n2k_msgdump(asciibuffer, sizeof(asciibuffer), &NMEA2000_Rx));
-//#endif
+#endif
                         // NMEA2000 message received (single frame or multi-frame complete)
                         CounterUp(&g_n2kdata.sys.nmea2000, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                         switch(NMEA2000_Rx.pgn) {

@@ -573,8 +573,9 @@ void bgnet_initialize(BGNET_CTRL *pCtrl) {
         pCtrl->BGNET.ACP.TARGET_AWA.source = BGN_SOURCE_ACP;
         CounterInit(&pCtrl->BGNET.ACP.TARGET_AWA.Counter, t);
 
-#define BGNET_TEST_CTS   333
-#define BGNET_TEST_COMP  321
+#define BGNET_TEST_CTS          333
+#define BGNET_TEST_COMP         321
+#define BGNET_TEST_COMP_VARDEV  9
 
         pCtrl->BGNET.ACP.CTS.value.nLong = BGNET_TEST_CTS; // Course To Steer (calculated by the Autopilot, range 0-359)
         pCtrl->BGNET.ACP.CTS.source = BGN_SOURCE_ACP;
@@ -584,11 +585,11 @@ void bgnet_initialize(BGNET_CTRL *pCtrl) {
         pCtrl->BGNET.ACP.CompassM.source = BGN_SOURCE_ACP;
         CounterInit(&pCtrl->BGNET.ACP.CompassM.Counter, t);
 
-        pCtrl->BGNET.ACP.CompassT.value.nLong = BGNET_TEST_COMP; // Compass reading (true, 0-359)
+        pCtrl->BGNET.ACP.CompassT.value.nLong = (BGNET_TEST_COMP + BGNET_TEST_COMP_VARDEV); // Compass reading (true, 0-359)
         pCtrl->BGNET.ACP.CompassT.source = BGN_SOURCE_ACP;
         CounterInit(&pCtrl->BGNET.ACP.CompassT.Counter, t);
 
-        pCtrl->BGNET.ACP.CompassRaw.value.nLong = (BGNET_TEST_COMP*USHRT_MAX)/360; // Heading from compass (0-359)
+        pCtrl->BGNET.ACP.CompassRaw.value.nLong = (BGNET_TEST_COMP * USHRT_MAX)/360; // Heading from compass (0-359)
         pCtrl->BGNET.ACP.CompassRaw.source = BGN_SOURCE_ACP;
         CounterInit(&pCtrl->BGNET.ACP.CompassRaw.Counter, t);
 
@@ -1142,8 +1143,8 @@ char *decode_channel_string(char *pStr, union CH *puCH) {
                 //    iValid = 2;
                 //    break;
                 case BGNET_CHN_4A_COMP_RAW:
-                    // 0-65535 equals 0-360 Deg
-                    dRawValue = (BGNET_ITOD(decode_channel_numeric(puCH)))/BGNET_ITOD(USHRT_MAX)*360.0;
+                    // 0-65535 equals 0-359 Deg
+                    dRawValue = BGNET_DTOIROUND0((BGNET_ITOD(decode_channel_numeric(puCH)))/BGNET_ITOD(USHRT_MAX)*360.0);
                     sprintf(pStr,"%.1f", dRawValue);
                     iValid = 2;
                     break;
@@ -1788,7 +1789,7 @@ size_t makeCOMPASSresponse(BGNET_CTRL *pCtrl, unsigned char *payload) {
     c = BGNET_CHN_4A_COMP_RAW;
     puCH->s.CH = c;
     puCH->s.FMT = pCtrl->pCHNDT[c].ucFMT;
-    puCH->s.cv.uL[0] = htons((pCtrl->BGNET.ACP.CompassM.value.nLong*USHRT_MAX)/360); // (123 * 65535) / 360
+    puCH->s.cv.uL[0] = htons((pCtrl->BGNET.ACP.CompassM.value.nLong * USHRT_MAX)/360);
     r = r + bgnet_sizeof_channel(pCtrl, puCH);
 
     // add HEADING
@@ -2122,9 +2123,9 @@ size_t bgnet_process(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t size) {
 #define KOEN_COMPASS
 // in this case we want to send something experimental when we are in readonly mode
 #ifdef KOEN_COMPASS
-    if (pCtrl->BGNET.iTest == BGNET_TEST_COMPASS) {
+    //if (pCtrl->BGNET.iTest == BGNET_TEST_COMPASS) {
         len_pl = makeCOMPASSresponse(pCtrl, payload);
-        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_ACP, BGNET_CMD_01_DATA, payload, len_pl);
+        len_msg = bgnet_encode_frame(pFTx, BGNET_TYPE_ALL, BGNET_TYPE_MUPE_COMP, BGNET_CMD_01_DATA, payload, len_pl);
         register_DATA_frame(pCtrl, pFTx);
         // put it for transmission
         memcpy(&buffer[r], pFTx, len_msg); // put output message in write buffer
@@ -2135,7 +2136,7 @@ size_t bgnet_process(BGNET_CTRL *pCtrl, unsigned char *buffer, size_t size) {
         CounterUp(&pCtrl->CMD[BGNET_CMD_01_DATA].CounterTx, t);
         memcpy(pCtrl->DEV[pFTx->FROM].Tx.ucFrame, pFTx, len_msg);
         CounterUp(&pCtrl->DEV[pFTx->FROM].CounterTx, t);
-    }
+    //}
 #endif
 
     // if you want to send data, return the number of bytes in the output buffer

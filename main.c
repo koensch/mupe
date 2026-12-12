@@ -39,7 +39,7 @@ BGNET_DEVDT DEVDT[BGNET_TYPE_MAX] = { \
 {"NET GPSplus", "NET-GPDU", "615-00-021", "",            "0000", 0,     BGNET_TYPE_UNDEFINED},\
 {"NET LORAN",   "NET-LORAN","",           "",            "0000", 0,     BGNET_TYPE_UNDEFINED},\
 {"NET CHART",   "NET-CHART","",           "CHT350327",   "0000", 0,     BGNET_TYPE_UNDEFINED},\
-{"NET COMPASS", "NET-CPDU", "545-00-031", "",            "0000", 0,     BGNET_TYPE_UNDEFINED},\
+{"NET COMPASS", "NET-CPDU", "545-00-031", "",            "0000", 1,     BGNET_TYPE_NETCOMP},\
 {"NET TACK",    "NET-TADU", "610-00-086", "",            "0000", 0,     BGNET_TYPE_UNDEFINED},\
 {"NET PILOT",   "NET-PLDU", "610-00-010", "NPLDB06217",  "0000", 1,     BGNET_TYPE_NETPILOT},\
 {"NET QUAD",    "NET-QDDU", "610-00-023", "NQDUB08432",  "0000", 1,     BGNET_TYPE_NETQUAD},\

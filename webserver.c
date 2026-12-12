@@ -22,6 +22,7 @@
 #include <openssl/evp.h>
 #include <openssl/buffer.h>
 #include <fcntl.h>
+#include <math.h>
 
 #define MAX_WS_CLIENTS 10
 
@@ -543,15 +544,19 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
         pthread_mutex_unlock(&g_data_mutex);
     }
     // curl --data "{\"compass\":123.4}" http://localhost:8080/api/update
+    // enter compass reading 9-359 degrees Magentic; the other Compass values are derived from there
     if (compass) {
         pthread_mutex_lock(&g_data_mutex); 
-        g_n2kdata.boat.compass.value.dValue = compass->valuedouble;
+        g_n2kdata.boat.compass.value.dValue = fmod(compass->valuedouble, 360.0);
         g_n2kdata.boat.compass.source = BGN_SOURCE_API;
         CounterUp(&g_n2kdata.boat.compass.Counter, t);
-        pCtrl->BGNET.ACP.CompassM.value.nLong = BGNET_DTOIROUND0(compass->valuedouble);
+        pCtrl->BGNET.ACP.CompassM.value.nLong = BGNET_DTOIROUND0(g_n2kdata.boat.compass.value.dValue);
         pCtrl->BGNET.ACP.CompassM.source = BGN_SOURCE_API;
         CounterUp(&pCtrl->BGNET.ACP.CompassM.Counter, t);
-        pCtrl->BGNET.ACP.CompassRaw.value.nLong = BGNET_DTOIROUND0((compass->valuedouble*USHRT_MAX)/360);
+        pCtrl->BGNET.ACP.CompassT.value.nLong = BGNET_DTOIROUND0(fmod(g_n2kdata.boat.compass.value.dValue + 9.0, 360.0));
+        pCtrl->BGNET.ACP.CompassT.source = BGN_SOURCE_API;
+        CounterUp(&pCtrl->BGNET.ACP.CompassT.Counter, t);
+        pCtrl->BGNET.ACP.CompassRaw.value.nLong = BGNET_DTOIROUND0((g_n2kdata.boat.compass.value.dValue * USHRT_MAX)/360);
         pCtrl->BGNET.ACP.CompassRaw.source = BGN_SOURCE_API;
         CounterUp(&pCtrl->BGNET.ACP.CompassRaw.Counter, t);
         pthread_mutex_unlock(&g_data_mutex);

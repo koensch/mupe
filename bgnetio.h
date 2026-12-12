@@ -166,7 +166,8 @@ typedef struct {        // for the FRAME header we use a pointer and respect the
     uint8_t payload[BGNET_FRAME_PAYLOAD_MAX + BGNET_FRAME_TAIL_CS];  // payload (variable size) + CSP byte
 } FRAME_H;
 
-// buffer size for sentence itself
+// buffer size for sentence itself, nmea0183 allows up to 82 characters per sentence, including the starting $ and closing <CR> and <LF>.
+// note: for allocating buffers, add 1 for the NULL terminator
 #define BGNET_NMEA0183_SIZE            82
 // maximum number of sentences we allow (and are supported by PILOT)
 // number of supported sentences
@@ -184,21 +185,22 @@ typedef struct {        // for the FRAME header we use a pointer and respect the
 #define BGNET_TYPE_MASK                 0xF0 // mask the node type from the address
 #define BGNET_TYPE_ANYACP               0x00 // Used by PILOT if no previous ACP address is known
 #define BGNET_TYPE_UNDEFINED            0x00 // also used to initialize
-#define BGNET_TYPE_NETDEPTH             0x10 //?
+#define BGNET_TYPE_NETDEPTH             0x10 // ?
 #define BGNET_TYPE_NETACP               0x12 // this seems to be the ACP, as the PILOT is sending it's HELLO message to (and is happy with the reply)
-#define BGNET_TYPE_COMPASS              0x20 // used by COMPASS? (unconfirmed)
+#define BGNET_TYPE_NETCOMP              0x20 // used by COMPASS (?, unconfirmed)
 #define BGNET_TYPE_NETQUAD              0x30 // confirmed
-#define BGNET_TYPE_NETSPEED             0x40 //?
+#define BGNET_TYPE_NETSPEED             0x40 // ?
 #define BGNET_TYPE_NETPILOT             0x50 // confirmed
 #define BGNET_TYPE_NETDATA              0x60 // confirmed, sometimes 0x60, sometimes 0xD4
 #define BGNET_TYPE_NETWIND              0x70 // confirmed
-#define BGNET_TYPE_NAV                  0xB0 // used by NAV/GPS? (unconfirmed)
-#define BGNET_TYPE_TACK                 0xD0 // used by TACK? (unconfirmed)
+#define BGNET_TYPE_NAV                  0xB0 // used by NAV/GPS (?, unconfirmed)
+#define BGNET_TYPE_TACK                 0xD0 // used by TACK (?, unconfirmed)
 #define BGNET_TYPE_ALL                  0xFF // used for broadcast (to ALL)
 
 #define BGNET_TYPE_MUPE_ACP             0x1F // used by mupe application
 #define BGNET_TYPE_MUPE_QUAD            0x3F // used by mupe application
 #define BGNET_TYPE_MUPE_WIND            0x7F // used by mupe application
+#define BGNET_TYPE_MUPE_COMP            0x2F
 
 #define BGNET_COMMAND_MAX               0x0100 // 0x00-0xFF, both included
 #define BGNET_COMMAND_INIT              0x00
