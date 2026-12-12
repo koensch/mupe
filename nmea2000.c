@@ -528,6 +528,8 @@ bool n2k_send_fast_packet(const N2kMessage *msg, CanTxCallback tx_func) {
 
 // --- Example Usage (Loopback Test) ---
 
+#ifdef TEST
+
 static N2kMessage rx_out;
 static bool got_message = false;
 
@@ -566,6 +568,8 @@ int mock_send(void) {
     }
     return 0;
 }
+
+#endif
 
 // NMEA 2000 uses a CAN bus to communicate. A CAN bus frame can hold max 8 databytes. That is OK for simple messages,
 // but for bigger NMEA 2000 that is not enough.
@@ -749,6 +753,16 @@ bool n2k_send_message(const N2kMessage *msg, CanTxCallback tx_func) {
 
 char *n2k_candump(char *asciibuffer, size_t a, const struct can_frame *f, size_t n) {
     return(byte2ascii(asciibuffer, a, (unsigned char *)f, n, BYTE2ASCII_SPACED));
+}
+char *n2k_msgdump(char *asciibuffer, size_t a, N2kMessage *M) {
+    const char szTemplate[] = "NMEA2000: PGN = %d, LEN= %d, DATA= ";
+    // print the leader portion into target buffer
+    snprintf(asciibuffer, a, szTemplate, M->pgn, M->length);
+    // make the data portion into a workbuffer, we want 60 printed bytes maximum, but not more than that fits into our target buffers
+    char szWork[60 * BYTE2ASCII_SPACED];
+    byte2ascii(szWork, BGNET_MIN(a-strlen(asciibuffer), sizeof(szWork)), (unsigned char *)&M->data, M->length, BYTE2ASCII_SPACED);
+    strcat(asciibuffer, szWork); // if i did my calculations right, it should fit.
+    return(asciibuffer);
 }
 
 //============================== PGN handling
@@ -1003,31 +1017,51 @@ static void parse_pgn_128267(BGNET_CTRL *pCtrl, N2kMessage *M) {
  * byte 4-7     int32   LON             Longitude (0.0000001 degrees)
  */
 static void parse_pgn_129025(BGNET_CTRL *pCtrl, N2kMessage *M) {
-    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+    bool r = false;
 
-    int32_t lat_raw = (int32_t)ntohl(n2k_u32(M->data[3], M->data[2], M->data[1], M->data[0]));
-    int32_t lon_raw = (int32_t)ntohl(n2k_u32(M->data[7], M->data[6], M->data[5], M->data[4]));
+    // we have 2 NMEA2000 messages that sends position data. This one we assume to be the 'backup',
+    // because the other one (129029) gives us more data.
+    // But incase the 129029 is not being received, i want to use this one.
+    // I realise that in backup mode, we limit our update to once every 3 seconds, but that is OK for me.
+    switch(g_n2kdata.pos.lat.source) {
+        case BGN_SOURCE_NMEA:
+            if ((pCtrl->BGNET.SERVICE.SystemTime.value.tTime - g_n2kdata.pos.lat.Counter.tTimestamp) > 3) {
+                r = true; // value was not written in the last 3 seconds, so we do it
+            } else {
+                r = false; // value was written in the last 3 seconds, do not write it yet
+            }
+            break;
+        default:
+            r = true;  // was not written from the NMEA interface
+            break;
+    }
+    if (r) {
+        CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    if (lat_raw == 0x7FFFFFFF || lon_raw == 0x7FFFFFFF) {
-        // no data do not update
-    } else {
+        int32_t lat_raw = (int32_t)ntohl(n2k_u32(M->data[3], M->data[2], M->data[1], M->data[0]));
+        int32_t lon_raw = (int32_t)ntohl(n2k_u32(M->data[7], M->data[6], M->data[5], M->data[4]));
 
-        double lat = lat_raw * 1e-7;
-        double lon = lon_raw * 1e-7;
+        if (lat_raw == 0x7FFFFFFF || lon_raw == 0x7FFFFFFF) {
+            // no data do not update
+        } else {
 
-        pthread_mutex_lock(&g_data_mutex);
-        g_n2kdata.pos.lat.value.dValue = lat;
-        g_n2kdata.pos.lat.source = BGN_SOURCE_NMEA;
-        CounterUp(&g_n2kdata.pos.lat.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+            double lat = lat_raw * 1e-7;
+            double lon = lon_raw * 1e-7;
 
-        g_n2kdata.pos.lon.value.dValue = lon;
-        g_n2kdata.pos.lon.source = BGN_SOURCE_NMEA;
-        CounterUp(&g_n2kdata.pos.lon.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
-        pthread_mutex_unlock(&g_data_mutex);
+            pthread_mutex_lock(&g_data_mutex);
+            g_n2kdata.pos.lat.value.dValue = lat;
+            g_n2kdata.pos.lat.source = BGN_SOURCE_NMEA;
+            CounterUp(&g_n2kdata.pos.lat.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
+            g_n2kdata.pos.lon.value.dValue = lon;
+            g_n2kdata.pos.lon.source = BGN_SOURCE_NMEA;
+            CounterUp(&g_n2kdata.pos.lon.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+            pthread_mutex_unlock(&g_data_mutex);
 
 #ifdef DEBUG
-        log_debug("N2K 129025: lat=%.7f lon=%.7f", lat, lon);
+            log_debug("N2K 129025: lat=%.7f lon=%.7f", lat, lon);
 #endif
+        }
     }
 }
 
@@ -1113,7 +1147,32 @@ static void parse_pgn_129029(BGNET_CTRL *pCtrl, N2kMessage *M) {
 #endif
     }
 
-    int64_t alt_raw = (int64_t)le64toh(n2k_u64(M->data[30], M->data[29], M->data[28], M->data[27], M->data[26], M->data[25], M->data[24], M->data[23]));
+    int64_t lat_raw = (int64_t)le64toh(n2k_u64(M->data[7], M->data[8], M->data[9], M->data[10], M->data[11], M->data[12], M->data[13], M->data[14]));
+    int64_t lon_raw = (int64_t)le64toh(n2k_u64(M->data[15], M->data[16], M->data[17], M->data[18], M->data[19], M->data[20], M->data[21], M->data[22]));
+
+    if (lat_raw == 0x7FFFFFFFFFFFFFFF || lon_raw == 0x7FFFFFFFFFFFFFFF) {
+        // no data do not update
+    } else {
+
+        double lat = lat_raw * 1e-16;
+        double lon = lon_raw * 1e-16;
+
+        pthread_mutex_lock(&g_data_mutex);
+        g_n2kdata.pos.lat.value.dValue = lat;
+        g_n2kdata.pos.lat.source = BGN_SOURCE_NMEA;
+        CounterUp(&g_n2kdata.pos.lat.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
+        g_n2kdata.pos.lon.value.dValue = lon;
+        g_n2kdata.pos.lon.source = BGN_SOURCE_NMEA;
+        CounterUp(&g_n2kdata.pos.lon.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+        pthread_mutex_unlock(&g_data_mutex);
+
+#ifdef DEBUG
+            log_debug("N2K 129029: lat=%.7f lon=%.7f", lat, lon);
+#endif
+    }
+
+    int64_t alt_raw = (int64_t)le64toh(n2k_u64(M->data[23], M->data[24], M->data[25], M->data[26], M->data[27], M->data[28], M->data[29], M->data[30]));
 
     if (alt_raw == 0x7FFFFFFFFFFFFFFF) {
         // no data do not update
@@ -1397,12 +1456,12 @@ void *nmea2000_thread(void *arg)
                     log_error("CAN bus: Receive buffer overflow, received %d bytes", n);
                 } else {
                     // this must be safe to handle
-#ifdef DEBUG
-                    char asciibuffer[256];
-                    log_debug("%s", n2k_candump(asciibuffer, sizeof(asciibuffer), &can_frame, n));
-#endif
                     if (n2k_process_rx_frame(&can_frame, now_ms, &NMEA2000_Rx)) {
-                        // NMEA2000 message received (single frame or multi-frame complete                        
+//#ifdef DEBUG
+                        char asciibuffer[100 + N2K_FP_MAX_BYTES * BYTE2ASCII_SPACED];
+                        log_debug("%s", n2k_msgdump(asciibuffer, sizeof(asciibuffer), &NMEA2000_Rx));
+//#endif
+                        // NMEA2000 message received (single frame or multi-frame complete)
                         CounterUp(&g_n2kdata.sys.nmea2000, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                         switch(NMEA2000_Rx.pgn) {
                             case 126992: parse_pgn_126992(pCtrl, &NMEA2000_Rx); break;   // system time
@@ -1422,7 +1481,7 @@ void *nmea2000_thread(void *arg)
                             default: log_error("NMEA2000: NMEA Frame not handled, PGN %d", NMEA2000_Rx.pgn); break;
                         }
                     } else {
-                        // CAN frame received, No NMEA 2000 message ready
+                        // CAN frame received, No NMEA 2000 message ready for processinf
                     }
                 }
             } else {
