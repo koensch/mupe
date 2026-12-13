@@ -514,7 +514,7 @@ typedef struct {        // for the FRAME header we use a pointer and respect the
 // channel with variable length. To be on the safe side, we use a maximum size of 16.
 union CV {
     uint8_t uB[12];     // binary data (status, pattern, mask)
-    char uC[BGNET_SAFECOPY_MAX];        // ASCII characters (like alarm text)
+    char uC[BGNET_SAFECOPY_MAX+1];        // ASCII characters (like alarm text)
     int8_t sB[12];      // signed bytes (byte values with +/- range like depth)
     uint16_t uW[6];     // unsigned 16-bit register
     int16_t sW[6];      // signed 16-bit registers
@@ -732,8 +732,8 @@ typedef struct {
     unsigned char ucCANCEL;  // cancel request (1= send 'cancel' channel, 0= 'cancel channel' was send)
     BGNET_COUNT Counter;     // alarm counter
     BGNET_COUNT Flasher;     // used to flash/rotate alarm text
-    char AlarmText0[BGNET_SAFECOPY_MAX];    // in practice, the alarm texts are 8 characters. This is the maximum that fits in the schreen.
-    char AlarmText1[BGNET_SAFECOPY_MAX];    // in our channel value we have max 12 characters available (including the NULL terminator) (use bgn_safecopy to copy)
+    char AlarmText0[BGNET_SAFECOPY_MAX+1];    // in practice, the alarm texts are 8 characters. This is the maximum that fits in the schreen.
+    char AlarmText1[BGNET_SAFECOPY_MAX+1];    // in our channel value we have max 12 characters available (including the NULL terminator) (use bgn_safecopy to copy)
 } BGNET_ALARM;
 
 typedef struct {

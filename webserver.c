@@ -544,7 +544,7 @@ static void handle_api_update(BGNET_CTRL* pCtrl, int client_fd, const char *body
         pthread_mutex_unlock(&g_data_mutex);
     }
     // curl --data "{\"compass\":123.4}" http://localhost:8080/api/update
-    // enter compass reading 9-359 degrees Magentic; the other Compass values are derived from there
+    // enter compass reading 0-359 DegM (other Compass values are derived from there)
     if (compass) {
         pthread_mutex_lock(&g_data_mutex); 
         g_n2kdata.boat.compass.value.dValue = fmod(compass->valuedouble, 360.0);

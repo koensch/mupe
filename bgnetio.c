@@ -150,6 +150,10 @@ uint16_t EffectiveBoatSpeed(BGNET_CTRL *pCtrl, NMEA2K_VALUE *pV) {
     return(pCtrl->BGNET.ACP.SETUP.SPD.value.nByte);
 }
 
+NMEA2K_VALUE *bgnet_updatevalue_d(NMEA2K_VALUE *pV, double d) {
+
+}
+
 // calculate the checksum over a bytes sequence.
 // Used generate a CR for sending messages, and checking the received CR
 unsigned char bgnet_checksum(unsigned char *pBuf, unsigned char init, int start, int max) {
@@ -211,10 +215,11 @@ int bgnet_deviceindex(BGNET_CTRL *pCtrl, unsigned char ucDevAddr) {
     }
     return(r);
 }
-// safe copy WayPointID and alarm texts with a maximum array size of 12, last usable index=11
+// safe copy WayPointID and alarm texts (max 11 characters)
 char *bgnet_safecopy(char *pOut, char *pIn) {
-    strncpy(pOut, pIn, (BGNET_SAFECOPY_MAX-1));
-    pOut[(BGNET_SAFECOPY_MAX-1)] = BGNET_ASC_NULL;
+    strncpy(pOut, pIn, BGNET_SAFECOPY_MAX);
+    // we copy the whole 11 characters, including any NULL terminator. To be sure we make the last character a NULL
+    pOut[BGNET_SAFECOPY_MAX+1] = BGNET_ASC_NULL;
     return(pOut);
 }
 // initialize a counter

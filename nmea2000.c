@@ -1176,7 +1176,7 @@ static void parse_pgn_129029(BGNET_CTRL *pCtrl, N2kMessage *M) {
 
     if (alt_raw == 0x7FFFFFFFFFFFFFFF) {
         // no data do not update
-    } else{
+    } else {
         double alt = alt_raw * 1e-6;
         pthread_mutex_lock(&g_data_mutex);
         g_n2kdata.pos.alt.value.dValue = alt;
@@ -1203,7 +1203,7 @@ static void parse_pgn_129283(BGNET_CTRL *pCtrl, N2kMessage *M) {
 
     if (xte_raw == 0x7FFF) {
         // no data do not update
-    } else{
+    } else {
         double xte = xte_raw * 1e-2;
         pthread_mutex_lock(&g_data_mutex);
         g_n2kdata.pos.xte.value.dValue = xte;
@@ -1245,7 +1245,7 @@ static void parse_pgn_129284(BGNET_CTRL *pCtrl, N2kMessage *M) {
             pthread_mutex_lock(&g_data_mutex);
             if (wpd_raw == 0xFFFFFFFF) {
                 // no data do not update
-            } else{
+            } else {
                 double wpd = BGNET_M2NM(wpd_raw * 1e-2);
                 g_n2kdata.pos.wpd.value.dValue = wpd;
                 g_n2kdata.pos.wpd.source = BGN_SOURCE_NMEA;
@@ -1253,14 +1253,27 @@ static void parse_pgn_129284(BGNET_CTRL *pCtrl, N2kMessage *M) {
             }
             if (wpb_raw == 0xFFFF) {
                 // no data do not update
-            } else{
+            } else {
                 double wpb = BGNET_RAD2DEG(wpb_raw * 1e-4);
                 g_n2kdata.pos.wpb.value.dValue = wpb;
                 g_n2kdata.pos.wpb.source = BGN_SOURCE_NMEA;
             }
+
+            // NMEA 2000 transmits a "Waypoint Number" (in range from 0x00000000-0xFFFFFFFF). NMEA 0183 and BGNET uses ASCII characters;
+            // In the 'storage' object we have a limit of 12 characters, including the terminating NULL.
+            // With the % function we isolate the right-most 11 chracters from the NMEA 2000 message, so what we receive it in range of
+            // 00000000000-99999999999 that we convert to a ASCII string (of 11 characters max).
+            // In NMEA 0183 there is no hard length limit, other than the maximum number of bytes in the whole sentence. Using up to 11
+            // characters seems reasonable. A WPID usually appears 2x in a NMEA 0183 sentence.
+            // In BGNET, when a NMEA sentence is received by PILOT, PILOT can only use 4 characters. It uses the last 4 characters and
+            // strips away the leading portion. BGNET protocol only has room for 4 characters in the channel.
+            // My advise: do not overplay your hand by using large WPID's. Using too much characters will bite you.
+            // In practice, from the WPID you can tell if it came from NMEA 2000 of NMEA 0183, if it has non-numerical characters it's
+            // from NMEA 0183.
+
             if (wpoid_raw == 0xFFFFFFFF) {
                 // no data do not update
-            } else{
+            } else {
                 // ORIGIN Waypoint is not used in BGNET, we include it here for completeness
                 snprintf(g_n2kdata.pos.wpoid.value.cString, BGNET_SAFECOPY_MAX, "%011ld", (wpoid_raw%100000000000));
                 g_n2kdata.pos.wpoid.source = BGN_SOURCE_NMEA;
@@ -1268,15 +1281,8 @@ static void parse_pgn_129284(BGNET_CTRL *pCtrl, N2kMessage *M) {
             }
             if (wpdid_raw == 0xFFFFFFFF) {
                 // no data do not update
-            } else{
-                // NMEA 2000 transmits a "Waypoint Number" (in range from 0x00000000-0xFFFFFFFF). NMEA 0183 and BGNET uses ASCII characters;
-                // In the 'storage' object we have a limit of 12 characters, including the terminating NULL.
-                // With the % function we isolate the right-most 11 chracters from the NMEA 2000 message, so what we receive is in range of
-                // 00000000000-99999999999 that we convert to a ASCII string.
-                // In NMEA 0183 there is no hard limit other than the maximum number of bytes in the whole sentence. Using up to 11 characters
-                // seems reasonable.
-                // In BGNET, the WPID is abbrivated to the last 4 characters by PILOT. In the channel for this protocol is only space for 4.
-                // My advise: do not overplay your hand by using large WPID's. Using too much characters will bite you.
+            } else {
+                // DESTINATION Waypoint is only send to BGNET via NMEA 0182 to PILOT; it is PILOT that will transmit the channel
                 snprintf(g_n2kdata.pos.wpdid.value.cString, BGNET_SAFECOPY_MAX, "%011ld", (wpdid_raw%100000000000));
                 g_n2kdata.pos.wpdid.source = BGN_SOURCE_NMEA;
                 CounterUp(&g_n2kdata.pos.wpdid.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
@@ -1352,7 +1358,7 @@ static void parse_pgn_130316(BGNET_CTRL *pCtrl, N2kMessage *M) {
 
     if (temperature_raw == 0xFFFFFFFF) {
         // no data do not update
-    } else{
+    } else {
         double temperature = BGNET_K2C(temperature_raw * 1e-4);
         switch (source) {
             case 0: // seawater

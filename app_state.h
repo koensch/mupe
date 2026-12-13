@@ -148,12 +148,13 @@ extern int  g_fastnet_mode;
 #define BGN_SOURCE_ACP      6
 #define BGN_SOURCE_BLANK    7
 
-#define BGNET_SAFECOPY_MAX  12
+// maximum number of characters in our VALUE object. For sizing purposes add 1 for the terminating NULL character
+#define BGNET_SAFECOPY_MAX  11
 union VALUE {
     double dValue;      // used for floating point values
     uint8_t nByte;      // state/byte (unsigned)
     int64_t nLong;      // long integer value (signed)
-    char cString[BGNET_SAFECOPY_MAX];   // character string (use bgn_safecopy to copy)
+    char cString[BGNET_SAFECOPY_MAX+1];   // character string (use bgn_safecopy to copy)
     time_t tTime;       // time format
 };
 
