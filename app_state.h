@@ -174,6 +174,7 @@ typedef struct {
     BGNET_COUNT Counter;
     size_t source;
     union VALUE value;
+    union VALUE previous;
 } NMEA2K_VALUE;
 
 typedef struct {

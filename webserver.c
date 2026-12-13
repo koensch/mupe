@@ -1150,6 +1150,8 @@ static char* html_ACP_row(char *Buffer, BGNET_CTRL *pCtrl) {
     snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "ACP: System Time [UTC]", "Timestamp (set every scan)", pCtrl->BGNET.SERVICE.SystemTime.Counter.iCounter, t-pCtrl->BGNET.SERVICE.SystemTime.Counter.tTimestamp, strSource(cSource, pCtrl->BGNET.SERVICE.SystemTime.source), asciibuffer);
     strcat(Buffer, cLine);
     tR = pCtrl->BGNET.SERVICE.SystemTime.value.tTime - pCtrl->BGNET.tTimestamp;
+    // realize that DOY number runs from 1 to 365, day 0 does not exist. Because we have 'time difference here' we would like to start
+    // with DOY with 0, but the standard routines behave differently. I accept the situation that the DOY is starting with 1;
     ptmInfo = gmtime (&tR);
     strftime(asciibuffer, sizeof(asciibuffer), BGNET_RUNTIME_FMT, ptmInfo);
     snprintf(cLine, sizeof(cLine), cACPRowSSDSS, "ACP: Run Time", "Running Time (since startup)", 0, 0, strSource(cSource, BGN_SOURCE_ACP), asciibuffer);

@@ -4,12 +4,15 @@
 #include <string.h>
 #include <stdlib.h>
 #include <arpa/inet.h>
+#include <math.h>
 
 #include "app_state.h"
 #include "config.h"
 #include "logger.h"
 #include "bgnetio.h"
 
+// the "command type" is used in the 'weird' phenomenon. We need to classify some behaviour with certain type
+// of commands.
 #define BGNET_COMMANDTYPE_REQ   1
 #define BGNET_COMMANDTYPE_DTA   2
 #define BGNET_COMMANDTYPE_ACK   3
@@ -52,7 +55,7 @@ unsigned char bgnet_command_type(FRAME_H *pF) {
 }
 
 #define BGNET_FRAME_ACKSEQ  0
-// There is some handshaking done between ACP and NETWORK nodes. These handshare commands have a 'Acknowledge Sequence Number' in their payload (byte 0).
+// There is some handshaking done between ACP and NETWORK nodes. These handshake commands have a 'Acknowledge Sequence Number' in their payload (byte 0).
 // When a 'Request Command' is send, the addressed node replies with a 'Data Command' and a 'Acknowledge Command'. If the 'Data Command' and 'Ack Command'
 // returns the correct sequence number, the requesting node knows that these reply belong to what request.
 // Usually the sequence number is incremented after use. Numbers should be in sequence.
@@ -115,6 +118,19 @@ unsigned char bgnet_weird_seed(BGNET_CTRL *pCtrl, FRAME_H *pF) {
     return(BGNET_FRAME_CR_FRAME);
 }
 
+// update a NMEA style value (double) with protection against minuscule/no change in value
+NMEA2K_VALUE *bgnet_updatevalue_d(BGNET_CTRL *pCtrl, NMEA2K_VALUE *pV, double d, size_t s) {
+    if (fabs(pV->value.dValue-d) < 0.005) {
+        // small difference, do not update
+    } else {
+        pV->previous.dValue = pV->value.dValue;
+        pV->value.dValue = d;
+        pV->source = s;
+        CounterUp(&pV->Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+    }
+    return(pV);
+}
+
 // select the effective speed based on the speedselector and manual FST/MED/SLW selection
 // this is my own invention......
 // The reason is that i expect that this behaviour is taken care of by the SPEED or QUAD node
@@ -127,31 +143,30 @@ unsigned char bgnet_weird_seed(BGNET_CTRL *pCtrl, FRAME_H *pF) {
 // - when we do not receive a SPEED/0x41 channel (and we have to send it to the NETWORK), we use the
 //   EBS for distribution.
 uint16_t EffectiveBoatSpeed(BGNET_CTRL *pCtrl, NMEA2K_VALUE *pV) {
-    switch(pCtrl->BGNET.ACP.SETUP.SPD.value.nByte) {
+    double dEBS;
+    uint8_t uSource;
+
+    uSource = pCtrl->BGNET.ACP.SETUP.SPD.value.nByte;
+    switch(uSource) {
         default:
         case BGNET_SPD_TRA:
-            pV->value.dValue = pCtrl->BGNET.SPEED.STW.value.dValue + pCtrl->BGNET.SPEED.SETUP.CAL_OFFSET.value.dValue;
+            dEBS = (pCtrl->BGNET.SPEED.STW.value.dValue + pCtrl->BGNET.SPEED.SETUP.CAL_OFFSET.value.dValue);
             break;
         case BGNET_SPD_MAN_FST:
-            pV->value.dValue = BGNET_ITOD(pCtrl->BGNET.PILOT.SPEED.FST.value.nLong);
+            dEBS = BGNET_ITOD(pCtrl->BGNET.PILOT.SPEED.FST.value.nLong);
             break;
         case BGNET_SPD_SOG:
-            pV->value.dValue = BGNET_ITOD(pCtrl->BGNET.PILOT.NMEA.VTG.SOG.value.dValue);
+            dEBS = BGNET_ITOD(pCtrl->BGNET.PILOT.NMEA.VTG.SOG.value.dValue);
             break;
         case BGNET_SPD_MAN_MED:
-            pV->value.dValue = BGNET_ITOD(pCtrl->BGNET.PILOT.SPEED.MED.value.nLong);
+            dEBS = BGNET_ITOD(pCtrl->BGNET.PILOT.SPEED.MED.value.nLong);
             break;
         case BGNET_SPD_MAN_SLW:
-            pV->value.dValue = BGNET_ITOD(pCtrl->BGNET.PILOT.SPEED.SLW.value.nLong);
+            dEBS = BGNET_ITOD(pCtrl->BGNET.PILOT.SPEED.SLW.value.nLong);
             break;
     }
-    pV->source = BGN_SOURCE_ACP;
-    CounterUp(&pV->Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
-    return(pCtrl->BGNET.ACP.SETUP.SPD.value.nByte);
-}
-
-NMEA2K_VALUE *bgnet_updatevalue_d(NMEA2K_VALUE *pV, double d) {
-
+    bgnet_updatevalue_d(pCtrl, pV, dEBS, BGN_SOURCE_ACP);
+    return(uSource);
 }
 
 // calculate the checksum over a bytes sequence.
@@ -258,6 +273,8 @@ void NMEAinit(NMEA2K_VALUE *pNMEA, time_t t) {
     pNMEA->source = BGN_SOURCE_NONE;
     pNMEA->value.nLong = 0;
     pNMEA->value.dValue = 0.0;
+    pNMEA->previous.nLong = 0;
+    pNMEA->previous.dValue = 0.0;
     CounterInit(&pNMEA->Counter, t);
     return;
 }

@@ -114,27 +114,31 @@ char *CB_dump(char *asciibuffer, size_t a, CB *cb, int bType) {
 
     snprintf(szWork, sizeof(szWork), "**** CB start\n");
     strcpy(asciibuffer, szWork);
-
-    snprintf(szWork, sizeof(szWork), "CB: %p, CB Header: %lu bytes, CBR: %p\n", (void *)cb, cb->offsetrec, (void *)((unsigned long int)(cb) + cb->offsetrec));
-    strcat(asciibuffer, szWork);
-    snprintf(szWork, sizeof(szWork), "Bytes in CB: %lu, Bytes in CBR: %lu, Max records: %lu, Max data in each record: %lu\n", cb->sizeofmem, cb->sizeofrec, cb->defcount, cb->defsize);
-    strcat(asciibuffer, szWork);
-    snprintf(szWork, sizeof(szWork), "Number of records: %lu (Head Index: %lu, Tail Index: %lu)\n", cb->count, cb->head, cb->tail);
-    strcat(asciibuffer, szWork);
-
-    // print records optionally
-    if (bType > 0) {
-        snprintf(szWork, sizeof(szWork), "Index   Bytes    Timestamp    Data\n");
+    if (cb == NULL) {
+        snprintf(szWork, sizeof(szWork), "CB: NULL pointer\n");
         strcat(asciibuffer, szWork);
-        for (k=0; k<cb->defcount; k++) {
-            pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (k * cb->sizeofrec));
-            byte2ascii(szData, sizeof(szData), (unsigned char *)&pCBR->data, pCBR->size, BYTE2ASCII_SPACED);
-            snprintf(szWork, sizeof(szWork), "%lu    %lu    %lu    %s\n", k, pCBR->size, pCBR->timestamp, szData);
+    } else {
+        snprintf(szWork, sizeof(szWork), "CB: %p, CB Header: %lu bytes, CBR: %p\n", (void *)cb, cb->offsetrec, (void *)((unsigned long int)(cb) + cb->offsetrec));
+        strcat(asciibuffer, szWork);
+        snprintf(szWork, sizeof(szWork), "Bytes in CB: %lu, Bytes in CBR: %lu, Max records: %lu, Max data in each record: %lu\n", cb->sizeofmem, cb->sizeofrec, cb->defcount, cb->defsize);
+        strcat(asciibuffer, szWork);
+        snprintf(szWork, sizeof(szWork), "Number of records: %lu (Head Index: %lu, Tail Index: %lu)\n", cb->count, cb->head, cb->tail);
+        strcat(asciibuffer, szWork);
+
+        // print records optionally
+        if (bType > 0) {
+            snprintf(szWork, sizeof(szWork), "Index   Bytes    Timestamp    Data\n");
             strcat(asciibuffer, szWork);
+            for (k=0; k<cb->defcount; k++) {
+                pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (k * cb->sizeofrec));
+                byte2ascii(szData, sizeof(szData), (unsigned char *)&pCBR->data, pCBR->size, BYTE2ASCII_SPACED);
+                snprintf(szWork, sizeof(szWork), "%lu    %lu    %lu    %s\n", k, pCBR->size, pCBR->timestamp, szData);
+                strcat(asciibuffer, szWork);
+            }
         }
     }
-    snprintf(szWork, sizeof(szWork), "**** CB end\n");
 
+    snprintf(szWork, sizeof(szWork), "**** CB end\n");
     if (strlen(asciibuffer) < a) {
         // must be ok
     } else {
@@ -145,20 +149,20 @@ char *CB_dump(char *asciibuffer, size_t a, CB *cb, int bType) {
 }
 // allocate memory for the CB
 CB *CB_alloc(size_t rz, size_t rc) {
-    CB *cb;
+    CB *pCB;
 
     // calculate the sizes we need to allocate memory for
     size_t cbh = 8 * sizeof(size_t);                                        // CB header size
     size_t rec = sizeof(size_t) + sizeof(time_t) + (rz * sizeof(uint8_t));  // CBR size
     size_t mem = cbh + (rc * rec);                                          // total size
 
-    cb = malloc(mem);                                                       // allocate memory
-    cb->sizeofmem = mem;                                                    // number of bytes in whole CB
-    cb->sizeofrec = rec;                                                    // number of bytes in each record (header + payload)
-    cb->offsetrec = cbh;                                                    // offset where the records start                             
-    cb->defsize = rz;                                                       // maximum number of data bytes in each record (payload)
-    cb->defcount = rc;                                                      // maximum number of records in CB
-    return(cb);
+    pCB = malloc(mem);                                                       // allocate memory
+    pCB->sizeofmem = mem;                                                    // number of bytes in whole CB
+    pCB->sizeofrec = rec;                                                    // number of bytes in each record (header + payload)
+    pCB->offsetrec = cbh;                                                    // offset where the records start                             
+    pCB->defsize = rz;                                                       // maximum number of data bytes in each record (payload)
+    pCB->defcount = rc;                                                      // maximum number of records in CB
+    return(pCB);
 }
 // release the CB memory
 void CB_free(CB *cb) {
@@ -372,89 +376,60 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
     FastPacketSession *pFPS;
     bool r = false;
 
-    if (frame->len < 2) return false;
-
-    uint8_t  prio, src, dst;
-    uint32_t pgn;
-    parse_can_id(frame->can_id, &prio, &pgn, &src, &dst);
-
-    uint8_t seq_id    = (frame->data[0] >> 4) & 0x0F;
-    uint8_t frame_idx = frame->data[0] & 0x0F;
-
-    // Expire stale incomplete sessions
-    for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
-        if (rx_sessions[i].active && (now_ms - rx_sessions[i].last_rx_ms > N2K_FP_TIMEOUT_MS)) {
-            rx_sessions[i].active = false;
-        }
-    }
-
-    // Case A: First frame (frame_idx == 0)
-    if (frame_idx == 0) {
-        uint8_t total_len = frame->data[1];
-        if (total_len == 0 || total_len > N2K_FP_MAX_BYTES) return false;
-
-        // Find existing session for same (src, pgn) or an empty slot
-        int slot = -1;
-        for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
-            if (rx_sessions[i].active && rx_sessions[i].source == src && rx_sessions[i].pgn == pgn) {
-                slot = i; // Restart interrupted sequence from same sender
-                break;
-            }
-            if (!rx_sessions[i].active && slot == -1) {
-                slot = i;
-            }
-        }
-        if (slot == -1) return false; // Session table full
-
-        pFPS = &rx_sessions[slot];
-        pFPS->active         = true;
-        pFPS->pgn            = pgn;
-        pFPS->source         = src;
-        pFPS->seq_id         = seq_id;
-        pFPS->next_frame     = 1;
-        pFPS->total_len      = total_len;
-        pFPS->last_rx_ms     = now_ms;
-
-        uint8_t copy_len = (total_len < 6) ? total_len : 6;
-        memcpy(pFPS->buffer, &frame->data[2], copy_len);
-        pFPS->bytes_received = copy_len;
-
-        // Check if message fit entirely in Frame 0 (<= 6 bytes)
-        if (pFPS->bytes_received >= pFPS->total_len) {
-            out_msg->pgn         = pgn;
-            out_msg->source      = src;
-            out_msg->destination = dst;
-            out_msg->priority    = prio;
-            out_msg->length      = pFPS->total_len;
-            memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
-            pFPS->active = false;
-            r = true;
-            return(r);
-        } else {
-            r = false;
-        }
+    if (frame->len < 2) {
+        r = false;
         return false;
-    }
+    } else {
+        uint8_t  prio, src, dst;
+        uint32_t pgn;
+        parse_can_id(frame->can_id, &prio, &pgn, &src, &dst);
 
-    // Case B: Continuation frame (frame_idx > 0)
-    for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
-        pFPS = &rx_sessions[i];
-        if (pFPS->active && (pFPS->source == src) && (pFPS->pgn == pgn) && (pFPS->seq_id == seq_id)) {
-            if (frame_idx != pFPS->next_frame) {
-                // Out-of-order or missed frame: abort sequence
-                pFPS->active = false;
-                r = false;
-                return(r);
+        uint8_t seq_id    = (frame->data[0] >> 4) & 0x0F;
+        uint8_t frame_idx = frame->data[0] & 0x0F;
+
+        // Expire stale incomplete sessions
+        for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
+            if (rx_sessions[i].active && (now_ms - rx_sessions[i].last_rx_ms > N2K_FP_TIMEOUT_MS)) {
+                rx_sessions[i].active = false;
+            }
+        }
+
+        // Case A: First frame (frame_idx == 0)
+        if (frame_idx == 0) {
+            uint8_t total_len = frame->data[1];
+            if (total_len == 0 || total_len > N2K_FP_MAX_BYTES) {
+                return false;
             }
 
-            uint8_t remaining = pFPS->total_len - pFPS->bytes_received;
-            uint8_t copy_len  = (remaining < 7) ? remaining : 7;
+            // Find existing session for same (src, pgn) or an empty slot
+            int slot = -1;
+            for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
+                if (rx_sessions[i].active && rx_sessions[i].source == src && rx_sessions[i].pgn == pgn) {
+                    slot = i; // Restart interrupted sequence from same sender
+                    break;
+                }
+                if (!rx_sessions[i].active && slot == -1) {
+                    slot = i;
+                }
+            }
+            if (slot == -1) {
+                return false; // Session table full
+            }
 
-            memcpy(&pFPS->buffer[pFPS->bytes_received], &frame->data[1], copy_len);
-            pFPS->bytes_received += copy_len;
-            pFPS->next_frame++;
-            pFPS->last_rx_ms = now_ms;
+            pFPS = &rx_sessions[slot];
+            pFPS->active         = true;
+            pFPS->pgn            = pgn;
+            pFPS->source         = src;
+            pFPS->seq_id         = seq_id;
+            pFPS->next_frame     = 1;
+            pFPS->total_len      = total_len;
+            pFPS->last_rx_ms     = now_ms;
 
+            uint8_t copy_len = (total_len < 6) ? total_len : 6;
+            memcpy(pFPS->buffer, &frame->data[2], copy_len);
+            pFPS->bytes_received = copy_len;
+
+            // Check if message fit entirely in Frame 0 (<= 6 bytes)
             if (pFPS->bytes_received >= pFPS->total_len) {
                 out_msg->pgn         = pgn;
                 out_msg->source      = src;
@@ -467,11 +442,48 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
                 return(r);
             } else {
                 r = false;
-                return(r);
+            }
+            return false;
+        }
+
+        // Case B: Continuation frame (frame_idx > 0)
+        for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
+            pFPS = &rx_sessions[i];
+            if (pFPS->active && (pFPS->source == src) && (pFPS->pgn == pgn) && (pFPS->seq_id == seq_id)) {
+                if (frame_idx != pFPS->next_frame) {
+                    // Out-of-order or missed frame: abort sequence
+                    pFPS->active = false;
+                    r = false;
+                    return(r);
+                }
+
+                uint8_t remaining = pFPS->total_len - pFPS->bytes_received;
+                uint8_t copy_len  = (remaining < 7) ? remaining : 7;
+
+                memcpy(&pFPS->buffer[pFPS->bytes_received], &frame->data[1], copy_len);
+                pFPS->bytes_received += copy_len;
+                pFPS->next_frame++;
+                pFPS->last_rx_ms = now_ms;
+
+                if (pFPS->bytes_received >= pFPS->total_len) {
+                    out_msg->pgn         = pgn;
+                    out_msg->source      = src;
+                    out_msg->destination = dst;
+                    out_msg->priority    = prio;
+                    out_msg->length      = pFPS->total_len;
+                    memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
+                    pFPS->active = false;
+                    r = true;
+                    return(r);
+                } else {
+                    r = false;
+                    return(r);
+                }
             }
         }
+        return false; // Orphan frame (missed Frame 0)
     }
-    return false; // Orphan frame (missed Frame 0)
+    return(r);
 }
 
 // === NMEA TRANSMITTING - Split Outgoing Message into CAN Frames
@@ -1275,7 +1287,7 @@ static void parse_pgn_129284(BGNET_CTRL *pCtrl, N2kMessage *M) {
                 // no data do not update
             } else {
                 // ORIGIN Waypoint is not used in BGNET, we include it here for completeness
-                snprintf(g_n2kdata.pos.wpoid.value.cString, BGNET_SAFECOPY_MAX, "%011ld", (wpoid_raw%100000000000));
+                snprintf(g_n2kdata.pos.wpoid.value.cString, sizeof(g_n2kdata.pos.wpoid.value.cString), "%011ld", (wpoid_raw%100000000000));
                 g_n2kdata.pos.wpoid.source = BGN_SOURCE_NMEA;
                 CounterUp(&g_n2kdata.pos.wpoid.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
             }
@@ -1283,7 +1295,7 @@ static void parse_pgn_129284(BGNET_CTRL *pCtrl, N2kMessage *M) {
                 // no data do not update
             } else {
                 // DESTINATION Waypoint is only send to BGNET via NMEA 0182 to PILOT; it is PILOT that will transmit the channel
-                snprintf(g_n2kdata.pos.wpdid.value.cString, BGNET_SAFECOPY_MAX, "%011ld", (wpdid_raw%100000000000));
+                snprintf(g_n2kdata.pos.wpdid.value.cString, sizeof(g_n2kdata.pos.wpdid.value.cString), "%011ld", (wpdid_raw%100000000000));
                 g_n2kdata.pos.wpdid.source = BGN_SOURCE_NMEA;
                 CounterUp(&g_n2kdata.pos.wpdid.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
             }
@@ -1396,16 +1408,6 @@ void *nmea2000_thread(void *arg)
 
     struct ifreq ifr;
 
-    CB   *cb1;
-    cb1 = CB_alloc(1024, 16);
-    CB_init(cb1);
-    char ascbuf[2028];
-    //pCH = ascbuf;
-    strcpy(ascbuf, "hello world");
-    CB_push(cb1, (uint8_t *)(ascbuf), strlen(ascbuf), pCtrl->BGNET.tTimestamp, BGNET_CB_QUEUE);
-    CB_dump(ascbuf, sizeof(ascbuf), cb1, 1);
-    log_info("CB_dump: %s", &ascbuf);
-
     // we read the CAN bus non-blocking
     int s = socket(PF_CAN, SOCK_RAW | SOCK_NONBLOCK, CAN_RAW);
     if (s < 0) {
@@ -1431,78 +1433,88 @@ void *nmea2000_thread(void *arg)
         log_error("CAN bind: %s", strerror(errno));
         close(s);
         return NULL;
-    }
+    } else {
+        CB *cb1;
+        cb1 = CB_alloc(1024, 16);
+        CB_init(cb1);
+        char ascbuf[2028];
+        //pCH = ascbuf;
+        strcpy(ascbuf, "hello world");
+        CB_push(cb1, (uint8_t *)(ascbuf), strlen(ascbuf), pCtrl->BGNET.tTimestamp, BGNET_CB_QUEUE);
+        CB_dump(ascbuf, sizeof(ascbuf), cb1, 1);
+        log_info("CB_dump: %s", &ascbuf);
 
-    log_info("CAN bus: listening on %s for NMEA2000 messages", &pCtrl->pCfg->nmea2000.can_interface[0]);
+        log_info("CAN bus: listening on %s for NMEA2000 messages", &pCtrl->pCfg->nmea2000.can_interface[0]);
 
-    // warning: there are different types of frames, the sort ones (can_frame) and the big ones (canfd_frame)
-    // we might receive big ones, so do not use the small one
-    struct can_frame can_frame;
+        // warning: there are different types of frames, the sort ones (can_frame) and the big ones (canfd_frame)
+        // we might receive big ones, so do not use the small one
+        struct can_frame can_frame;
 
-    N2kMessage NMEA2000_Rx;
-    uint32_t now_ms;
-    struct timespec tTS;
+        N2kMessage NMEA2000_Rx;
+        uint32_t now_ms;
+        struct timespec tTS;
 
-    while (g_running) {
-        // get current msec time
-         clock_gettime(CLOCK_REALTIME, &tTS);
-         now_ms = (tTS.tv_sec * 1e3) + (tTS.tv_nsec / 1e3);
+        while (g_running) {
+            // get current msec time
+             clock_gettime(CLOCK_REALTIME, &tTS);
+             now_ms = (tTS.tv_sec * 1e3) + (tTS.tv_nsec / 1e3);
 
-        // read from CANbus
-        int n = read(s, &can_frame, sizeof(can_frame));
-        if (n < 0) {
-            switch (errno) {
-                case EINTR:
-                case EAGAIN:    // no data, non-blocking
-                    continue;
-                    break;
-                default:
-                    log_error("CAN read: %s (%d)", strerror(errno), errno);
-                    break;
-            }
-        } else {
-            if (n > 0) {
-                if (n > (int)sizeof(struct can_frame)) {
-                    log_error("CAN bus: Receive buffer overflow, received %d bytes", n);
-                } else {
-                    // this must be safe to handle
-                    if (n2k_process_rx_frame(&can_frame, now_ms, &NMEA2000_Rx)) {
-#ifdef DEBUG
-                        char asciibuffer[100 + N2K_FP_MAX_BYTES * BYTE2ASCII_SPACED];
-                        log_debug("%s", n2k_msgdump(asciibuffer, sizeof(asciibuffer), &NMEA2000_Rx));
-#endif
-                        // NMEA2000 message received (single frame or multi-frame complete)
-                        CounterUp(&g_n2kdata.sys.nmea2000, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
-                        switch(NMEA2000_Rx.pgn) {
-                            case 126992: parse_pgn_126992(pCtrl, &NMEA2000_Rx); break;   // system time
-                            case 126993: parse_pgn_126993(pCtrl); break;                 // heartbeat, no data
-                            case 127245: parse_pgn_127245(pCtrl, &NMEA2000_Rx); break;   // Rudder position and Commands
-                            case 127250: parse_pgn_127250(pCtrl, &NMEA2000_Rx); break;   // Compass and Deviation
-                            case 128259: parse_pgn_128259(pCtrl, &NMEA2000_Rx); break;   // Speed - STW
-                            case 128267: parse_pgn_128267(pCtrl, &NMEA2000_Rx); break;   // Depth
-                            case 129025: parse_pgn_129025(pCtrl, &NMEA2000_Rx); break;   // GPS - LAT/LON (can not be handled by NETWORK devices, used for NMEA0183 output)
-                            case 129026: parse_pgn_129026(pCtrl, &NMEA2000_Rx); break;   // GPS - COG/SOG (only SOG handled by NETWORK, others also used for NMEA0183 output)
-                            case 129029: parse_pgn_129029(pCtrl, &NMEA2000_Rx); break;   // GNSS - DATE/TIME/LON/LAT/ALT (can not be handled by NETWORK devices, used for NMEA0183 output)
-                            case 129283: parse_pgn_129283(pCtrl, &NMEA2000_Rx); break;   // XTE
-                            case 129284: parse_pgn_129284(pCtrl, &NMEA2000_Rx); break;   // NAV data
-                            case 130306: parse_pgn_130306(pCtrl, &NMEA2000_Rx); break;   // Wind - AWS/AWA/TWS/TWA
-                            case 130316: parse_pgn_130316(pCtrl, &NMEA2000_Rx); break;   // Temperature (seawater, air)
-                            // the default should never be encountered
-                            default: log_error("NMEA2000: NMEA Frame not handled, PGN %d", NMEA2000_Rx.pgn); break;
-                        }
-                    } else {
-                        // CAN frame received, No NMEA 2000 message ready for processinf
-                    }
+            // read from CANbus
+            int n = read(s, &can_frame, sizeof(can_frame));
+            if (n < 0) {
+                switch (errno) {
+                    case EINTR:
+                    case EAGAIN:    // no data, non-blocking
+                        continue;
+                        break;
+                    default:
+                        log_error("CAN read: %s (%d)", strerror(errno), errno);
+                        break;
                 }
             } else {
-                // no data received from device
+                if (n > 0) {
+                    if (n > (int)sizeof(struct can_frame)) {
+                        log_error("CAN bus: Receive buffer overflow, received %d bytes", n);
+                    } else {
+                        // this must be safe to handle
+                        if (n2k_process_rx_frame(&can_frame, now_ms, &NMEA2000_Rx)) {
+#ifdef DEBUG
+                            char asciibuffer[100 + N2K_FP_MAX_BYTES * BYTE2ASCII_SPACED];
+                            log_debug("%s", n2k_msgdump(asciibuffer, sizeof(asciibuffer), &NMEA2000_Rx));
+#endif
+                            // NMEA2000 message received (single frame or multi-frame complete)
+                            CounterUp(&g_n2kdata.sys.nmea2000, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+                            switch(NMEA2000_Rx.pgn) {
+                                case 126992: parse_pgn_126992(pCtrl, &NMEA2000_Rx); break;   // system time
+                                case 126993: parse_pgn_126993(pCtrl); break;                 // heartbeat, no data
+                                case 127245: parse_pgn_127245(pCtrl, &NMEA2000_Rx); break;   // Rudder position and Commands
+                                case 127250: parse_pgn_127250(pCtrl, &NMEA2000_Rx); break;   // Compass and Deviation
+                                case 128259: parse_pgn_128259(pCtrl, &NMEA2000_Rx); break;   // Speed - STW
+                                case 128267: parse_pgn_128267(pCtrl, &NMEA2000_Rx); break;   // Depth
+                                case 129025: parse_pgn_129025(pCtrl, &NMEA2000_Rx); break;   // GPS - LAT/LON (can not be handled by NETWORK devices, used for NMEA0183 output)
+                                case 129026: parse_pgn_129026(pCtrl, &NMEA2000_Rx); break;   // GPS - COG/SOG (only SOG handled by NETWORK, others also used for NMEA0183 output)
+                                case 129029: parse_pgn_129029(pCtrl, &NMEA2000_Rx); break;   // GNSS - DATE/TIME/LON/LAT/ALT (can not be handled by NETWORK devices, used for NMEA0183 output)
+                                case 129283: parse_pgn_129283(pCtrl, &NMEA2000_Rx); break;   // XTE
+                                case 129284: parse_pgn_129284(pCtrl, &NMEA2000_Rx); break;   // NAV data
+                                case 130306: parse_pgn_130306(pCtrl, &NMEA2000_Rx); break;   // Wind - AWS/AWA/TWS/TWA
+                                case 130316: parse_pgn_130316(pCtrl, &NMEA2000_Rx); break;   // Temperature (seawater, air)
+                                // the default should never be encountered
+                                default: log_error("NMEA2000: NMEA Frame not handled, PGN %d", NMEA2000_Rx.pgn); break;
+                            }
+                        } else {
+                            // CAN frame received, No NMEA 2000 message ready for processinf
+                        }
+                    }
+                } else {
+                    // no data received from device
+                }
             }
+            usleep(MSEC10);
         }
-        usleep(MSEC10);
+        CB_free(cb1);
     }
     close(s);
 
     log_info("NMEA2000: thread exiting");
-    CB_free(cb1);
     return NULL;
 }
