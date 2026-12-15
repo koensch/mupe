@@ -366,19 +366,42 @@ static uint32_t build_can_id(uint8_t prio, uint32_t pgn, uint8_t src, uint8_t ds
            (uint32_t)src;
 }
 
+// === NMEA DEBUG - dump frame for diagnostic purposes
+
+char *can_msgdump(char *asciibuffer, size_t a, struct can_frame *f, size_t n) {
+    return(byte2ascii(asciibuffer, a, f->data, n, BYTE2ASCII_SPACED));
+}
+
+// call this dump routine:
+// - frame = received CAN frame
+// - pgpP  = PGN to trace (or 0 for everyone)
+// - id    = identifier so you know at what place in the code this dump was made from
+void can_debug(struct can_frame *frame, uint32_t pgnP, int id) {
+    uint8_t  prio, src, dst;
+    uint32_t pgnF;
+    char asciibuffer[2048];
+    parse_can_id(frame->can_id, &prio, &pgnF, &src, &dst);
+    if ((pgnP == 0) | (pgnP == pgnF)) {
+        uint8_t seq_id    = (frame->data[0] >> 4) & 0x0F;
+        uint8_t frame_idx = frame->data[0] & 0x0F;
+        can_msgdump(asciibuffer, sizeof(asciibuffer), frame, frame->len);
+        log_debug("%4d-%d-%d - PGN: %d, PRI= %d, SRC= %d, DST= %d - %s (%d bytes)", id, seq_id, frame_idx, pgnF, prio, src, dst, asciibuffer, frame->len);
+    }
+}
+
 // === NMEA RECEIVING - Reassemble Incoming CAN Frames
 
-/**
- * Feeds a single 8-byte Fast Packet CAN frame into the reassembler.
- * Returns true when a complete N2kMessage has been assembled into `out_msg`.
- */
 bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessage *out_msg) {
     FastPacketSession *pFPS;
-    bool r = false;
 
+    bool r = false;
     if (frame->len < 2) {
+        // if we have less then 2 bytes we can't do shit. The first 2 bytes contain:
+        // byte 0: sequence numbert & frameID
+        // byte 1: lotal langth (0-255)
+        // the first 2 bytes of the first frame have max 6 data bytes, a payload of less then 2 
+        // can not be processed
         r = false;
-        return false;
     } else {
         uint8_t  prio, src, dst;
         uint32_t pgn;
@@ -390,6 +413,7 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
         // Expire stale incomplete sessions
         for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
             if (rx_sessions[i].active && (now_ms - rx_sessions[i].last_rx_ms > N2K_FP_TIMEOUT_MS)) {
+                // deactivate session that has expired
                 rx_sessions[i].active = false;
             }
         }
@@ -398,90 +422,97 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
         if (frame_idx == 0) {
             uint8_t total_len = frame->data[1];
             if (total_len == 0 || total_len > N2K_FP_MAX_BYTES) {
-                return false;
-            }
-
-            // Find existing session for same (src, pgn) or an empty slot
-            int slot = -1;
-            for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
-                if (rx_sessions[i].active && rx_sessions[i].source == src && rx_sessions[i].pgn == pgn) {
-                    slot = i; // Restart interrupted sequence from same sender
-                    break;
-                }
-                if (!rx_sessions[i].active && slot == -1) {
-                    slot = i;
-                }
-            }
-            if (slot == -1) {
-                return false; // Session table full
-            }
-
-            pFPS = &rx_sessions[slot];
-            pFPS->active         = true;
-            pFPS->pgn            = pgn;
-            pFPS->source         = src;
-            pFPS->seq_id         = seq_id;
-            pFPS->next_frame     = 1;
-            pFPS->total_len      = total_len;
-            pFPS->last_rx_ms     = now_ms;
-
-            uint8_t copy_len = (total_len < 6) ? total_len : 6;
-            memcpy(pFPS->buffer, &frame->data[2], copy_len);
-            pFPS->bytes_received = copy_len;
-
-            // Check if message fit entirely in Frame 0 (<= 6 bytes)
-            if (pFPS->bytes_received >= pFPS->total_len) {
-                out_msg->pgn         = pgn;
-                out_msg->source      = src;
-                out_msg->destination = dst;
-                out_msg->priority    = prio;
-                out_msg->length      = pFPS->total_len;
-                memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
-                pFPS->active = false;
-                r = true;
-                return(r);
-            } else {
+                // protection against error-sized packets (empty of too large)
                 r = false;
-            }
-            return false;
-        }
-
-        // Case B: Continuation frame (frame_idx > 0)
-        for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
-            pFPS = &rx_sessions[i];
-            if (pFPS->active && (pFPS->source == src) && (pFPS->pgn == pgn) && (pFPS->seq_id == seq_id)) {
-                if (frame_idx != pFPS->next_frame) {
-                    // Out-of-order or missed frame: abort sequence
-                    pFPS->active = false;
-                    r = false;
-                    return(r);
+            } else {
+                // Find existing session for same (src, pgn) or an empty slot
+                int slot = -1;
+                for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
+                    if (rx_sessions[i].active && rx_sessions[i].source == src && rx_sessions[i].pgn == pgn) {
+                        slot = i; // Restart interrupted sequence from same sender
+                        break;
+                    }
+                    if (!rx_sessions[i].active && slot == -1) {
+                        slot = i;
+                    }
                 }
-
-                uint8_t remaining = pFPS->total_len - pFPS->bytes_received;
-                uint8_t copy_len  = (remaining < 7) ? remaining : 7;
-
-                memcpy(&pFPS->buffer[pFPS->bytes_received], &frame->data[1], copy_len);
-                pFPS->bytes_received += copy_len;
-                pFPS->next_frame++;
-                pFPS->last_rx_ms = now_ms;
-
-                if (pFPS->bytes_received >= pFPS->total_len) {
-                    out_msg->pgn         = pgn;
-                    out_msg->source      = src;
-                    out_msg->destination = dst;
-                    out_msg->priority    = prio;
-                    out_msg->length      = pFPS->total_len;
-                    memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
-                    pFPS->active = false;
-                    r = true;
-                    return(r);
+                if (slot == -1) {
+                    // session table is full, can't store frame
+                    r = false;
                 } else {
-                    r = false;
-                    return(r);
+                    // free slot found; use it
+                    pFPS = &rx_sessions[slot];
+                    // inject data into our new FastPacket struct
+                    pFPS->active         = true;
+                    pFPS->pgn            = pgn;
+                    pFPS->source         = src;
+                    pFPS->seq_id         = seq_id;
+                    pFPS->next_frame     = 1;
+                    pFPS->total_len      = total_len;
+                    pFPS->last_rx_ms     = now_ms;
+
+                    // limit the copy to maximum 6 bytes, starting from byte# 2 (makes 8 bytes)
+                    uint8_t copy_len = (total_len < 6) ? total_len : 6; 
+                    memcpy(pFPS->buffer, &frame->data[2], copy_len);
+                    pFPS->bytes_received = copy_len; // first frame, set it to the start value
+
+                    // Check if message fit entirely in Frame 0 (<= 6 bytes)
+                    if (pFPS->bytes_received >= pFPS->total_len) {
+                        // this must be a single packet frame, build out_msg and signal caller that a (single frame) message is ready
+                        out_msg->pgn         = pgn;
+                        out_msg->source      = src;
+                        out_msg->destination = dst;
+                        out_msg->priority    = prio;
+                        out_msg->length      = pFPS->total_len;
+                        memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
+                        pFPS->active = false; // data ws copies, release session (in session table)
+                        r = true; // out_msg has data
+                    } else {
+                        // message does not fit
+                        r = false;
+                    }
                 }
             }
+        } else {
+            // Case B: Continuation frame (frame_idx > 0)
+            r = false; // incase we don't catch any good condition
+            for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
+                // scan session table for a matching previous received frame
+                pFPS = &rx_sessions[i];
+                if (pFPS->active && (pFPS->source == src) && (pFPS->pgn == pgn) && (pFPS->seq_id == seq_id)) {
+                    if (frame_idx != pFPS->next_frame) {
+                        // Out-of-order or missed frame: abort sequence; release session; no data
+                        pFPS->active = false;
+                        r = false;
+                    } else {
+                        // found the session where this received frame is part of
+                        uint8_t remaining = pFPS->total_len - pFPS->bytes_received;
+                        uint8_t copy_len  = (remaining < 7) ? remaining : 7;
+                        // copy data from received frame into session table, increment data indexes/counters
+                        memcpy(&pFPS->buffer[pFPS->bytes_received], &frame->data[1], copy_len);
+                        pFPS->bytes_received += copy_len;
+                        pFPS->next_frame++;
+                        pFPS->last_rx_ms = now_ms;
+                        // check if this frame was the last one to make it complete
+                        if (pFPS->bytes_received >= pFPS->total_len) {
+                            out_msg->pgn         = pgn;
+                            out_msg->source      = src;
+                            out_msg->destination = dst;
+                            out_msg->priority    = prio;
+                            out_msg->length      = pFPS->total_len;
+                            memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
+                            pFPS->active = false;
+                            r = true;
+                        } else {
+                            r = false;
+                        }
+                    }
+                }
+            }
+            // when we fall though (without hitting a matching entry in the session table) something
+            // went wrong with the bookkeeping. We must have missed the first frame of this N2K message,
+            // messages could be out-of-order, whatever. Just drop the frame.
         }
-        return false; // Orphan frame (missed Frame 0)
     }
     return(r);
 }
@@ -763,9 +794,6 @@ bool n2k_send_message(const N2kMessage *msg, CanTxCallback tx_func) {
     return(r);
 }
 
-char *n2k_candump(char *asciibuffer, size_t a, const struct can_frame *f, size_t n) {
-    return(byte2ascii(asciibuffer, a, (unsigned char *)f, n, BYTE2ASCII_SPACED));
-}
 char *n2k_msgdump(char *asciibuffer, size_t a, N2kMessage *M) {
     const char szTemplate[] = "NMEA2000: PGN = %d, LEN= %d, DATA= ";
     // print the leader portion into target buffer
