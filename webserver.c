@@ -1449,7 +1449,7 @@ static char* html_NMEA_row(char *Buffer) {
     snprintf(cLine, sizeof(cLine), cNMEARowD2, "AIRTEMP", "Air Temperature [C]", "130316", "-", g_n2kdata.wind.airtemp.Counter.iCounter, (t - g_n2kdata.wind.airtemp.Counter.tTimestamp), strSource(cSource, g_n2kdata.wind.airtemp.source), g_n2kdata.wind.airtemp.value.dValue);
     strcat(Buffer, cLine);
 
-    snprintf(cLine, sizeof(cLine), cNMEARowD2, "RUDDER", "Rudder position (LEFT turn/-, RIGHT turn/+) [rad]", "127245", "-", g_n2kdata.boat.rudderpos.Counter.iCounter, (t - g_n2kdata.boat.rudderpos.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.rudderpos.source), g_n2kdata.boat.rudderpos.value.dValue);
+    snprintf(cLine, sizeof(cLine), cNMEARowD2, "RUDDER", "Rudder position (LEFT turn/-, RIGHT turn/+) [Deg]", "127245", "-", g_n2kdata.boat.rudderpos.Counter.iCounter, (t - g_n2kdata.boat.rudderpos.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.rudderpos.source), g_n2kdata.boat.rudderpos.value.dValue);
     strcat(Buffer, cLine);
     snprintf(cLine, sizeof(cLine), cNMEARowD2, "COMPASS", "Compass [0-359 DegM]", "127250", "-", g_n2kdata.boat.compass.Counter.iCounter, (t - g_n2kdata.boat.compass.Counter.tTimestamp), strSource(cSource, g_n2kdata.boat.compass.source), g_n2kdata.boat.compass.value.dValue);
     strcat(Buffer, cLine);
