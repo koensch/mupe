@@ -396,11 +396,11 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
 
     bool r = false;
     if (frame->len < 2) {
-        // if we have less then 2 bytes we can't do shit. The first 2 bytes contain:
+        // if we have less then 2 bytes we can't do shit. The first 2 bytes of the first frame contain:
         // byte 0: sequence numbert & frameID
-        // byte 1: lotal langth (0-255)
-        // the first 2 bytes of the first frame have max 6 data bytes, a payload of less then 2 
-        // can not be processed
+        // byte 1: total langth (0-223, stays within the range, 255, of a byte)
+        // The first frame can have max 6 data bytes (2+6 = 8)
+        // if we do not have atleast 2 data bytes in the first frame, there is nothing to process
         r = false;
     } else {
         uint8_t  prio, src, dst;
@@ -412,17 +412,25 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
 
         // Expire stale incomplete sessions
         for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
-            if (rx_sessions[i].active && (now_ms - rx_sessions[i].last_rx_ms > N2K_FP_TIMEOUT_MS)) {
-                // deactivate session that has expired
-                rx_sessions[i].active = false;
+            if (rx_sessions[i].active && (now_ms - rx_sessions[i].last_rx_ms > N2K_FP_TIMEOUT_MS)) {                
+                rx_sessions[i].active = false; // deactivate session that has expired
             }
         }
+
+        /*  Every CAN frame has 8 databytes
+
+            A 'single frame' NMEA message has a CAN frame of 8 bytes (frame counter/sequenceID, message length, 6x databytes) and the NMEA 2000
+                             message can hold 6 bytes at maximum
+                        
+            A 'multi frame' NMEA message has 1 'start CAN frame' (similar to the 'single frame', but the message length is >6) and up to 31 continuation
+                            CAN frames (1x6 + 31x7 = 223 bytes) could follow. This is called a 'FastPacket' NMEA 2000 message.
+         */
 
         // Case A: First frame (frame_idx == 0)
         if (frame_idx == 0) {
             uint8_t total_len = frame->data[1];
             if (total_len == 0 || total_len > N2K_FP_MAX_BYTES) {
-                // protection against error-sized packets (empty of too large)
+                // protection against error-sized packets (empty of too large); could be something else then NMEA 2000
                 r = false;
             } else {
                 // Find existing session for same (src, pgn) or an empty slot
@@ -437,7 +445,7 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
                     }
                 }
                 if (slot == -1) {
-                    // session table is full, can't store frame
+                    // session table is full (we did not find an empty slot), can't store frame
                     r = false;
                 } else {
                     // free slot found; use it
@@ -465,17 +473,17 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
                         out_msg->priority    = prio;
                         out_msg->length      = pFPS->total_len;
                         memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
-                        pFPS->active = false; // data ws copies, release session (in session table)
-                        r = true; // out_msg has data
+                        pFPS->active = false; // data was copied, release session (in session table)
+                        r = true; // out_msg has data, tell user to collect NMEA 2000 message
                     } else {
-                        // message does not fit
+                        // incomplete message, wait for next frames
                         r = false;
                     }
                 }
             }
         } else {
             // Case B: Continuation frame (frame_idx > 0)
-            r = false; // incase we don't catch any good condition
+            r = false; // incase we don't catch any good condition, just to be sure
             for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
                 // scan session table for a matching previous received frame
                 pFPS = &rx_sessions[i];
@@ -487,7 +495,7 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
                     } else {
                         // found the session where this received frame is part of
                         uint8_t remaining = pFPS->total_len - pFPS->bytes_received;
-                        uint8_t copy_len  = (remaining < 7) ? remaining : 7;
+                        uint8_t copy_len  = (remaining < 7) ? remaining : 7;    // no more than 7 data bytes in a continuation frame
                         // copy data from received frame into session table, increment data indexes/counters
                         memcpy(&pFPS->buffer[pFPS->bytes_received], &frame->data[1], copy_len);
                         pFPS->bytes_received += copy_len;
@@ -501,10 +509,10 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
                             out_msg->priority    = prio;
                             out_msg->length      = pFPS->total_len;
                             memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
-                            pFPS->active = false;
-                            r = true;
+                            pFPS->active = false; // release record in session table
+                            r = true; // tell user to collect NMEA message
                         } else {
-                            r = false;
+                            r = false; // more to come
                         }
                     }
                 }
