@@ -45,7 +45,7 @@ project/
 - to observer output trace:						tail -f marine_gateway.log
 - check status of your source files after making changes		git status
 - check changes in the source files					git diff
-- remove uncommitted changes						git restore
+- remove uncommitted changes						git restore {filename}
 - add changes to your staging						git add *.h *.c
 - commit changes to your repository					git commit -m {description}
 - publish commits to repository						git push

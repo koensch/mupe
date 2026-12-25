@@ -317,7 +317,7 @@ typedef struct {
 
 // Internal state for tracking one incoming Fast Packet sequence
 typedef struct {
-    bool     active;
+    uint8_t  active;
     uint32_t pgn;
     uint8_t  source;
     uint8_t  seq_id;
@@ -328,13 +328,16 @@ typedef struct {
     uint8_t  buffer[N2K_FP_MAX_BYTES];
 } FastPacketSession;
 
-static FastPacketSession rx_sessions[N2K_FP_MAX_SESSIONS];
-static uint8_t tx_seq_counter = 0;
+#define N2K_FP_SESSION_ACTIVE       1
+#define N2K_FP_SESSION_INACTIVE     0
+
+FastPacketSession rx_sessions[N2K_FP_MAX_SESSIONS];
+uint8_t tx_seq_counter = 0;
 
 // === CAN ID Helpers (ISO 11783 / J1939 / NMEA 2000) ---
 
-// split a can_id into individual elements
-static void parse_can_id(uint32_t can_id, uint8_t *prio, uint32_t *pgn, uint8_t *src, uint8_t *dst) {
+// unpack can_id into: priority, pgn, source and destination
+static void unpack_can_id(uint32_t can_id, uint8_t *prio, uint32_t *pgn, uint8_t *src, uint8_t *dst) {
     *prio = (can_id >> 26) & 0x07;
     *src  = can_id & 0xFF;
 
@@ -353,8 +356,8 @@ static void parse_can_id(uint32_t can_id, uint8_t *prio, uint32_t *pgn, uint8_t 
     }
 }
 
-// buid a can_id from individual elements
-static uint32_t build_can_id(uint8_t prio, uint32_t pgn, uint8_t src, uint8_t dst) {
+// pack can_id from: priority, pgn, source and destination
+static uint32_t pack_can_id(uint8_t prio, uint32_t pgn, uint8_t src, uint8_t dst) {
     uint8_t dp = (pgn >> 16) & 0x01;
     uint8_t pf = (pgn >> 8)  & 0xFF;
     uint8_t ps = (pf < 240) ? dst : (pgn & 0xFF);
@@ -380,7 +383,7 @@ void can_debug(struct can_frame *frame, uint32_t pgnP, int id) {
     uint8_t  prio, src, dst;
     uint32_t pgnF;
     char asciibuffer[2048];
-    parse_can_id(frame->can_id, &prio, &pgnF, &src, &dst);
+    unpack_can_id(frame->can_id, &prio, &pgnF, &src, &dst);
     if ((pgnP == 0) | (pgnP == pgnF)) {
         uint8_t seq_id    = (frame->data[0] >> 4) & 0x0F;
         uint8_t frame_idx = frame->data[0] & 0x0F;
@@ -388,70 +391,98 @@ void can_debug(struct can_frame *frame, uint32_t pgnP, int id) {
         log_debug("%4d-%d-%d - PGN: %d, PRI= %d, SRC= %d, DST= %d - %s (%d bytes)", id, seq_id, frame_idx, pgnF, prio, src, dst, asciibuffer, frame->len);
     }
 }
+// log a NMEA 2000 message
+void n2k_debug(N2kMessage *n2k) {
+    char asciibuffer[2048];
+    log_debug("PGN= %d, SRC= 0x%02x, DST= 0x%02x, PRI= %d, LEN= %d, DATA= %s", n2k->pgn, n2k->source, n2k->destination, n2k->priority, n2k->length, byte2ascii(asciibuffer, sizeof(asciibuffer), n2k->data, n2k->length, BYTE2ASCII_SPACED));
+    return;
+}
 
 // === NMEA RECEIVING - Reassemble Incoming CAN Frames
+#define N2K_CAN_UNDEFINED       1      // Initialized only
+#define N2K_CAN_ERR_LENGTH      2      // Too short, NO NMEA
+#define N2K_CAN_ERR_SESSIONS    3      // Sessiontable full
+#define N2K_CAN_ERR_SIZE        4      // Incorrect size
+#define N2K_CAN_SF_READY        5      // Single frame NMEA message ready in OutBuf
+#define N2K_CAN_MF_SESSION      6      // Multi frame NMEA message, session created
+#define N2K_CAN_MF_OUTOFSEQ     7      // Multi frame NMEA message, frame out-of-sequence
+#define N2K_CAN_MF_ADDED        8      // Multi frame NMEA message, frame added to session
+#define N2K_CAN_MF_READY        9      // Multi frame NMEA message ready in OutBuf
+#define N2K_CAN_MF_NOTFOUND     10     // Multi frame NMEA message, active session not found
 
-bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessage *out_msg) {
+uint16_t n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessage *out_msg) {
     FastPacketSession *pFPS;
 
-    bool r = false;
+    // incase we forgot to set a return value somewhere
+    uint16_t r = N2K_CAN_UNDEFINED;
+
     if (frame->len < 2) {
         // if we have less then 2 bytes we can't do shit. The first 2 bytes of the first frame contain:
         // byte 0: sequence numbert & frameID
         // byte 1: total langth (0-223, stays within the range, 255, of a byte)
         // The first frame can have max 6 data bytes (2+6 = 8)
         // if we do not have atleast 2 data bytes in the first frame, there is nothing to process
-        r = false;
+        r = N2K_CAN_ERR_LENGTH;
     } else {
         uint8_t  prio, src, dst;
         uint32_t pgn;
-        parse_can_id(frame->can_id, &prio, &pgn, &src, &dst);
+        unpack_can_id(frame->can_id, &prio, &pgn, &src, &dst);
 
-        uint8_t seq_id    = (frame->data[0] >> 4) & 0x0F;
-        uint8_t frame_idx = frame->data[0] & 0x0F;
+        // in NMEA 2000, the first byte (of every packet) is the identifier
+        uint8_t seq_id    = (frame->data[0] & 0xF0) >> 4;
+        uint8_t frame_idx = (frame->data[0] & 0x0F);
 
         // Expire stale incomplete sessions
         for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
-            if (rx_sessions[i].active && (now_ms - rx_sessions[i].last_rx_ms > N2K_FP_TIMEOUT_MS)) {                
-                rx_sessions[i].active = false; // deactivate session that has expired
+            if ((rx_sessions[i].active == N2K_FP_SESSION_ACTIVE) && ((now_ms - rx_sessions[i].last_rx_ms) > N2K_FP_TIMEOUT_MS)) {                
+                rx_sessions[i].active = N2K_FP_SESSION_INACTIVE; // deactivate expired session
             }
         }
-
-        /*  Every CAN frame has 8 databytes
+            
+        /*  within the NMEA 2000 protocol, every CAN frame has 8 databytes
 
             A 'single frame' NMEA message has a CAN frame of 8 bytes (frame counter/sequenceID, message length, 6x databytes) and the NMEA 2000
                              message can hold 6 bytes at maximum
                         
-            A 'multi frame' NMEA message has 1 'start CAN frame' (similar to the 'single frame', but the message length is >6) and up to 31 continuation
-                            CAN frames (1x6 + 31x7 = 223 bytes) could follow. This is called a 'FastPacket' NMEA 2000 message.
+            A 'multi frame' NMEA message has 1 'start CAN frame' (similar to the 'single frame', but the length of the 1st message is >6). It could
+                            be followed by up to 31 continuation CAN frames (1x6 + 31x7 = 223 bytes) could follow.
+                            This is called a 'FastPacket' NMEA 2000 message.
          */
 
         // Case A: First frame (frame_idx == 0)
         if (frame_idx == 0) {
+            // in NMEA 2000, the 2nd byte (of the first packet) holds the total size
             uint8_t total_len = frame->data[1];
+
             if (total_len == 0 || total_len > N2K_FP_MAX_BYTES) {
-                // protection against error-sized packets (empty of too large); could be something else then NMEA 2000
-                r = false;
+                // protection against error-sized packets (empty of too large); could be some other protocol on the same CAN bus
+                r = N2K_CAN_ERR_SIZE;
             } else {
                 // Find existing session for same (src, pgn) or an empty slot
                 int slot = -1;
                 for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
-                    if (rx_sessions[i].active && rx_sessions[i].source == src && rx_sessions[i].pgn == pgn) {
-                        slot = i; // Restart interrupted sequence from same sender
-                        break;
-                    }
-                    if (!rx_sessions[i].active && slot == -1) {
-                        slot = i;
+                    if (rx_sessions[i].active == N2K_FP_SESSION_ACTIVE) {
+                        // this session is active, check if the received frame is a continuation of a previously started session
+                        if (rx_sessions[i].source == src && rx_sessions[i].pgn == pgn) {
+                            slot = i; // use this session, exit loop
+                            break;
+                        }
+                    } else {
+                        // this session is inactive, remember the index (incase we need to start a new session)
+                        if (slot == -1) {
+                            // remember this unused session. Continue scanning, there might be another that is already active
+                            slot = i; 
+                        }
                     }
                 }
                 if (slot == -1) {
                     // session table is full (we did not find an empty slot), can't store frame
-                    r = false;
+                    r = N2K_CAN_ERR_SESSIONS;
                 } else {
                     // free slot found; use it
                     pFPS = &rx_sessions[slot];
-                    // inject data into our new FastPacket struct
-                    pFPS->active         = true;
+                    // inject data into our FastPacket session record
+                    pFPS->active         = N2K_FP_SESSION_ACTIVE;
                     pFPS->pgn            = pgn;
                     pFPS->source         = src;
                     pFPS->seq_id         = seq_id;
@@ -467,31 +498,33 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
                     // Check if message fit entirely in Frame 0 (<= 6 bytes)
                     if (pFPS->bytes_received >= pFPS->total_len) {
                         // this must be a single packet frame, build out_msg and signal caller that a (single frame) message is ready
+                        // normally we are only supposed to be in this routine when the PGN is a 'FastPacket' PGN, and we still get
+                        // here with a 'SinglePacket' message. Some PGN's are sometimes 'SinglePacket', sometimes 'MultiPacket' messages.
+                        // Note that we copy only the 'payload portion' of the CAN frame (6 bytes), a 'real' SP message has 7 bytes data.
                         out_msg->pgn         = pgn;
                         out_msg->source      = src;
                         out_msg->destination = dst;
                         out_msg->priority    = prio;
                         out_msg->length      = pFPS->total_len;
                         memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
-                        pFPS->active = false; // data was copied, release session (in session table)
-                        r = true; // out_msg has data, tell user to collect NMEA 2000 message
+                        pFPS->active = N2K_FP_SESSION_INACTIVE; // data was copied, release session (in session table)
+                        r = N2K_CAN_SF_READY; // out_msg has data, tell user to collect NMEA 2000 message
                     } else {
-                        // incomplete message, wait for next frames
-                        r = false;
+                        // frame is 1st of multiple frames (FastPacket); NMEA message not ready yet; wait for subsequent frames
+                        r = N2K_CAN_MF_SESSION;
                     }
                 }
             }
         } else {
             // Case B: Continuation frame (frame_idx > 0)
-            r = false; // incase we don't catch any good condition, just to be sure
             for (int i = 0; i < N2K_FP_MAX_SESSIONS; i++) {
                 // scan session table for a matching previous received frame
                 pFPS = &rx_sessions[i];
-                if (pFPS->active && (pFPS->source == src) && (pFPS->pgn == pgn) && (pFPS->seq_id == seq_id)) {
+                if ((pFPS->active == N2K_FP_SESSION_ACTIVE) && (pFPS->source == src) && (pFPS->pgn == pgn) && (pFPS->seq_id == seq_id)) {
                     if (frame_idx != pFPS->next_frame) {
                         // Out-of-order or missed frame: abort sequence; release session; no data
-                        pFPS->active = false;
-                        r = false;
+                        pFPS->active = N2K_FP_SESSION_INACTIVE;
+                        r = N2K_CAN_MF_OUTOFSEQ;
                     } else {
                         // found the session where this received frame is part of
                         uint8_t remaining = pFPS->total_len - pFPS->bytes_received;
@@ -509,12 +542,15 @@ bool n2k_receive_fast_packet(struct can_frame *frame, uint32_t now_ms, N2kMessag
                             out_msg->priority    = prio;
                             out_msg->length      = pFPS->total_len;
                             memcpy(out_msg->data, pFPS->buffer, pFPS->total_len);
-                            pFPS->active = false; // release record in session table
-                            r = true; // tell user to collect NMEA message
+                            pFPS->active = N2K_FP_SESSION_INACTIVE; // release record in session table
+                            r = N2K_CAN_MF_READY; // tell user to collect NMEA message
+                            break; // stop scanning sessions
                         } else {
-                            r = false; // more to come
+                            r = N2K_CAN_MF_ADDED; // more to come
                         }
                     }
+                } else {
+                    r = N2K_CAN_MF_NOTFOUND; // active session not found
                 }
             }
             // when we fall though (without hitting a matching entry in the session table) something
@@ -538,7 +574,7 @@ bool n2k_send_fast_packet(const N2kMessage *msg, CanTxCallback tx_func) {
         return false;
     }
 
-    uint32_t can_id = build_can_id(msg->priority, msg->pgn, msg->source, msg->destination);
+    uint32_t can_id = pack_can_id(msg->priority, msg->pgn, msg->source, msg->destination);
     uint8_t  seq    = tx_seq_counter;
     tx_seq_counter  = (tx_seq_counter + 1) & 0x07; // Sequence counter wraps 0..7
 
@@ -574,53 +610,8 @@ bool n2k_send_fast_packet(const N2kMessage *msg, CanTxCallback tx_func) {
         frame_idx++;
     }
 
-    return true;
+    return(true);
 }
-
-// --- Example Usage (Loopback Test) ---
-
-#ifdef TEST
-
-static N2kMessage rx_out;
-static bool got_message = false;
-
-bool mock_can_bus_send(struct can_frame *f) {
-    printf("TX CAN ID: 0x%08X | Data:", f->can_id);
-    for (int i = 0; i < 8; i++) printf(" %02X", f->data[i]);
-    printf("\n");
-
-    // Feed directly into receiver to verify reassembly
-    if (n2k_receive_fast_packet(f, 100, &rx_out)) {
-        got_message = true;
-    }
-    return true;
-}
-
-int mock_send(void) {
-    // Example: PGN 129029 (GNSS Position Data - 43 bytes)
-    N2kMessage tx_msg = {
-        .pgn         = 129029,
-        .source      = 22,
-        .destination = 0xFF,
-        .priority    = 3,
-        .length      = 20
-    };
-    for (uint8_t i = 0; i < tx_msg.length; i++) {
-        tx_msg.data[i] = i + 1;
-    }
-
-    n2k_send_fast_packet(&tx_msg, mock_can_bus_send);
-
-    if (got_message) {
-        printf("\nReassembled PGN %u (%u bytes) from Src %u:\n",
-               rx_out.pgn, rx_out.length, rx_out.source);
-        for (int i = 0; i < rx_out.length; i++) printf("%02X ", rx_out.data[i]);
-        printf("\n");
-    }
-    return 0;
-}
-
-#endif
 
 // NMEA 2000 uses a CAN bus to communicate. A CAN bus frame can hold max 8 databytes. That is OK for simple messages,
 // but for bigger NMEA 2000 that is not enough.
@@ -746,12 +737,24 @@ bool n2k_is_fast_packet_pgn(uint32_t pgn) {
 bool n2k_process_rx_frame(struct can_frame *frame, uint32_t now_ms, N2kMessage *out_msg) {
     uint8_t prio, src, dst;
     uint32_t pgn;
+    uint16_t x;
     bool r = false;
 
-    parse_can_id(frame->can_id, &prio, &pgn, &src, &dst);
-
+    unpack_can_id(frame->can_id, &prio, &pgn, &src, &dst);
     if (n2k_is_fast_packet_pgn(pgn)) {
-        r = n2k_receive_fast_packet(frame, now_ms, out_msg);
+        // Fast packet Multi-Frame PGN (1st packet 6 bytes, subsequent packets 7 bytes)
+        x = n2k_receive_fast_packet(frame, now_ms, out_msg);
+        switch(x) {
+            case N2K_CAN_SF_READY:
+            case N2K_CAN_MF_READY:
+                // these 2 cases we have a N2K message ready
+                r = true;
+                break;
+            default:
+                // no message ready
+                r = false;
+                break;
+        }
     } else {
         // Standard Single-Frame PGN (<= 8 bytes, no sequence/length header)
         if (frame->len > 8) {
@@ -788,7 +791,7 @@ bool n2k_send_message(const N2kMessage *msg, CanTxCallback tx_func) {
                 r = false; // CAN frame can not be more that 8 bytes
             } else {
                 // build single frame
-                frame.can_id = build_can_id(msg->priority, msg->pgn, msg->source, msg->destination);
+                frame.can_id = pack_can_id(msg->priority, msg->pgn, msg->source, msg->destination);
                 frame.len = 8;
                 memset(frame.data, 0xFF, 8);
                 memcpy(frame.data, msg->data, msg->length);
@@ -1330,7 +1333,7 @@ static void parse_pgn_129284(BGNET_CTRL *pCtrl, N2kMessage *M) {
             if (wpdid_raw == 0xFFFFFFFF) {
                 // no data do not update
             } else {
-                // DESTINATION Waypoint is only send to BGNET via NMEA 0182 to PILOT; it is PILOT that will transmit the channel
+                // DESTINATION Waypoint is only send to BGNET via NMEA 0183 to PILOT; it is PILOT that will transmit the channel on the BGNET
                 snprintf(g_n2kdata.pos.wpdid.value.cString, sizeof(g_n2kdata.pos.wpdid.value.cString), "%011ld", (wpdid_raw%100000000000));
                 g_n2kdata.pos.wpdid.source = BGN_SOURCE_NMEA;
                 CounterUp(&g_n2kdata.pos.wpdid.Counter, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
@@ -1487,13 +1490,19 @@ void *nmea2000_thread(void *arg)
         struct can_frame can_frame;
 
         N2kMessage NMEA2000_Rx;
+
         uint32_t now_ms;
         struct timespec tTS;
+
+        int i;
+        for (i=0; i<N2K_FP_MAX_SESSIONS; i++) {
+            rx_sessions[i].active = N2K_FP_SESSION_INACTIVE; // initialize activity flag
+        }
 
         while (g_running) {
             // get current msec time
              clock_gettime(CLOCK_REALTIME, &tTS);
-             now_ms = (tTS.tv_sec * 1e3) + (tTS.tv_nsec / 1e3);
+             now_ms = (tTS.tv_sec * 1e3) + (tTS.tv_nsec * 1e-6);  // go from seconds to msec (*1000) and from nanoseconds to msec (*1/1000000)
 
             // read from CANbus
             int n = read(s, &can_frame, sizeof(can_frame));
