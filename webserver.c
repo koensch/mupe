@@ -1686,6 +1686,12 @@ static void handle_bgnet_html(int client_fd, BGNET_CTRL *pCtrl)
     send(client_fd, htmlbuffer, strlen(htmlbuffer), 0);
 
     strcpy(htmlbuffer, ""); // initialize the empty buffer
+    strcat(htmlbuffer, html_command_top(workbuffer));
+    strcat(htmlbuffer, html_command_row(workbuffer, pCtrl));
+    strcat(htmlbuffer, html_command_end(workbuffer));
+    send(client_fd, htmlbuffer, strlen(htmlbuffer), 0);
+    
+    strcpy(htmlbuffer, ""); // initialize the empty buffer
     strcat(htmlbuffer, html_ACP_top(workbuffer));
     strcat(htmlbuffer, html_ACP_row(workbuffer, pCtrl));
     strcat(htmlbuffer, html_ACP_end(workbuffer));
@@ -1697,12 +1703,6 @@ static void handle_bgnet_html(int client_fd, BGNET_CTRL *pCtrl)
     strcat(htmlbuffer, html_NMEA_end(workbuffer));
     send(client_fd, htmlbuffer, strlen(htmlbuffer), 0);
 
-    strcpy(htmlbuffer, ""); // initialize the empty buffer
-    strcat(htmlbuffer, html_command_top(workbuffer));
-    strcat(htmlbuffer, html_command_row(workbuffer, pCtrl));
-    strcat(htmlbuffer, html_command_end(workbuffer));
-    send(client_fd, htmlbuffer, strlen(htmlbuffer), 0);
-    
     strcpy(htmlbuffer, ""); // initialize the empty buffer
     strcat(htmlbuffer, html_channel_top(workbuffer, pCtrl));
     strcat(htmlbuffer, html_channel_row(workbuffer, pCtrl));

@@ -15,12 +15,17 @@
 #include "nmea0183.h"
 
 // return a string with the recognized and by PILOT supported NMEA sentences
-char *bgnet_nmea0183_sentences(char *cBuffer, uint8_t ucEnable) {
+char *bgnet_nmea0183_sentences(char *cBuffer, uint16_t ucEnable) {
     int i, j;    
 
     // supported sentences by PILOT
-    char pilot_sentence[BGNET_NMEA0183_NOS][4] = {"APA", "APB", "RMB", "XTE", "VTG", "BWR", "BWC", "VHW"};  
-    uint8_t pilot_mask[BGNET_NMEA0183_NOS] = {BGNET_NMEA0183_APA, BGNET_NMEA0183_APB, BGNET_NMEA0183_RMB, BGNET_NMEA0183_XTE, BGNET_NMEA0183_VTG, BGNET_NMEA0183_BWR, BGNET_NMEA0183_BWC, BGNET_NMEA0183_VHW};
+    char pilot_sentence[BGNET_NMEA0183_NOS][4] = {"APA", "APB", "RMB", "XTE", "VTG", "BWR", "BWC", "VHW","", "", "", "", "", "", "", ""};  
+    uint8_t pilot_mask[BGNET_NMEA0183_NOS] = {
+        BGNET_NMEA0183_APA, BGNET_NMEA0183_APB, BGNET_NMEA0183_RMB, BGNET_NMEA0183_XTE,
+        BGNET_NMEA0183_VTG, BGNET_NMEA0183_BWR, BGNET_NMEA0183_BWC, BGNET_NMEA0183_VHW,
+        BGNET_NMEA0183_OFF, BGNET_NMEA0183_OFF, BGNET_NMEA0183_OFF, BGNET_NMEA0183_OFF,
+        BGNET_NMEA0183_OFF, BGNET_NMEA0183_OFF, BGNET_NMEA0183_OFF, BGNET_NMEA0183_OFF
+    };
 
     strcpy(cBuffer, ""); // clear return buffer
     j = 0;
@@ -62,7 +67,7 @@ static unsigned char bgnet_nmea0183_pilot(BGNET_NMEA_CTRL *pNMEA, char *cNav)
 }
 
 // pop the next sentence type from the list
-uint8_t bgnet_nmea0183_ctrl_pop(BGNET_NMEA_CTRL *pNMEA, time_t t) {
+uint16_t bgnet_nmea0183_ctrl_pop(BGNET_NMEA_CTRL *pNMEA, time_t t) {
     uint8_t r;
     r = BGNET_NMEA0183_OFF;
     while (1) { // endless loop
@@ -150,7 +155,7 @@ int bLive(BGNET_CTRL *pCtrl, NMEA2K_VALUE *pN) {
 //
 // This is the way to get navigation data into PILOT (and let PILOT send it onto the NETWORK. PILOT does not
 // accept new Waypoints other than via NMEA input.
-size_t bgnet_nmea0183_MakeSentence(BGNET_CTRL *pCtrl, char *cBuffer, unsigned char ucMask) {
+size_t bgnet_nmea0183_MakeSentence(BGNET_CTRL *pCtrl, char *cBuffer, uint16_t ucMask) {
     char szWork[128];
     int iTest = 0;
     strcpy(cBuffer, "");
@@ -223,7 +228,7 @@ size_t bgnet_nmea0183_MakeSentence(BGNET_CTRL *pCtrl, char *cBuffer, unsigned ch
     return(strlen(cBuffer)); // strlen does not include the NULL terminator
 }
 
-static int set_interface_attribs(unsigned char ucEnable, char *chPort, int *fd, struct termios *ptty, int speed, int databits, int stopbits, const char *parity)
+static int set_interface_attribs(uint16_t ucEnable, char *chPort, int *fd, struct termios *ptty, int speed, int databits, int stopbits, const char *parity)
 {
     int r;
     char strWork[128];
@@ -404,7 +409,7 @@ void *nmea0183_thread(void *arg)
         log_info("NMEA0183 serial: no port opened, exit thread");
     } else {
 
-        uint8_t uiSentenceID;
+        uint16_t uiSentenceID;
 
         // buffers for NMEA sentences, max 82 characters, we add 1 for the null byte (internal only)
         char NMEA_Rx1[BGNET_NMEA0183_SIZE+1], NMEA_Tx1[BGNET_NMEA0183_SIZE+1], NMEA_Rx2[BGNET_NMEA0183_SIZE+1], NMEA_Tx2[BGNET_NMEA0183_SIZE+1];

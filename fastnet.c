@@ -145,7 +145,7 @@ void *fastnet_thread(void *arg)
     // undefined. To get a understanding how it works and be able to adjust the process without knowing everything
     // up front, the following approach is used.
     // - in this case we are dealing with a bytes stream representing binary values (and not ASCII). On the
-    //   protocol level we should seperate frames by timing and not by null-characters.
+    //   protocol level we should seperate frames by timing and not by null-characters or stop characters
     // - we read from the serial port non-blocking; we do not wait for a serial packet to complete.
     // - we loop around the 'read' continuously. when there is no input we use a usleep to prevent racing
     // - when there is input, we check the buffer. If it's empty (0), we start building a new frame. We set a
@@ -156,8 +156,14 @@ void *fastnet_thread(void *arg)
     //   At this moment we think/guess that 85ms separates the frames.
     // - The timer-process will continue the count down. When a new frame is being received (and the
     //   counter set to 100) it will give us an idea how long there is between the new frame and the previous one.
-    // - When the receive buffer is empty and there is data present in the output buffer, any output message
-    //   that is waiting to be send, is written to the port to avoid a collision with others on the same bus.
+    // - To write data to the serial bus (there is data in the Tx buffer), we wait for a moment that there is no input
+    //   and the Rx buffer is empty (at least 100ms have passed since last received data). Only then we send the data
+    //   from the Tx buffer to the serial bus.
+    //   Realise that other devices on the same bus could also decide to write. A collision will occur and the messages
+    //   will get an Checksum error.
+    // - Checksum errors are part of the protocol. If there would be no collisions, no Checksum checking would be
+    //   needed. Checksum errors must be reasonable low. My opinion 1%-5% seems acceptable. Keep an eye on the
+    //   error counters.
 
     // initialize for a clean start
     pthread_mutex_lock(&g_data_mutex);
@@ -171,14 +177,17 @@ void *fastnet_thread(void *arg)
         // get input (if any) into our local buffer
         nRx = read(fd, RxBuf, sizeof(RxBuf));
         if (nRx > 0) {
-            // if we receive more that we can handle, let it be known. With a known baudrate and the 1msec interval you can estimate
-            // how much space we need in the receive buffer.
-            // 11000 baud, 12bits/character (8 data, 1 start, 1 parity, 2 stop) => ~1000 bytes per second => 1 byte/msec (with 1024
-            // bytes we are totalloy safe and the overflow should never occur)
+            // Incoming data
             if (nRx > (ssize_t)(sizeof(RxBuf) - 1)) {
+                // if we receive more that we can handle, let it be known. With a known baudrate and the 1msec interval you can estimate
+                // how much space we need in the receive buffer.
+                // 11000 baud -> 12bits/character (8 data, 1 start, 1 parity, 2 stop) => ~1000 bytes per second => 1 byte/msec (with 1024
+                // bytes we are totalloy safe and the overflow should never occur)
+                // If someone decides to hook this up to a 'real' Fastnet bus (H1000, H2000, H3000), 28800 baud is used. I expect that still
+                // 1024 will be ok, as the maximum observed frame length is about 100 bytes.
                 log_debug("Fastnet serial read: possible overflow of receive buffer");
             } else {
-                // if any input received; append to buffer; contents is processed by routine kick-off by timer process
+                // if any input received; append to Rx buffer; contents is processed by a routine kicked-off by timer process
                 pthread_mutex_lock(&g_data_mutex);
                 memcpy(&g_last_fastnet_dataRx[g_fastnet_data_lenRx], RxBuf, nRx);
                 g_fastnet_data_lenRx = g_fastnet_data_lenRx + nRx;
@@ -188,13 +197,14 @@ void *fastnet_thread(void *arg)
         } else if (nRx < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK)
                 continue;
+            // all other return codes are expected to be errors
             log_error("Fastnet serial read: %s", strerror(errno));
             break;
         } else {
             // If there is no input (n=0) and the counter is below the mark (ie. there was some silence), we may send someting.
             // Realise that when we send someting, this is echoed back into our read (TxD and RxD signals are connected).
             // That means we have to write 'blocking' to avoid being interrupted by our output coming back in.
-            // Realise that when we send somthing, this may coincide with another station on the fastnet bus doing the same
+            // Realise that when we send something, this may coincide with another station on the fastnet bus doing the same
             // This is not something we can prevent. Collisions are observed by CS errors on received frames. If this happens
             // frequently, we might need alter our timing to improve peaceful co-excistence with the other devices on the network.
             if (g_fastnet_data_counter > SerialCounter_Reset) {

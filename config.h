@@ -53,12 +53,12 @@ typedef struct {
         struct {
             char  port[128];
             char  nav[16];
-            int   enable;
+            uint16_t enable; // bit pattern (bits mask for 16 different sentences) or 0 if disabled
         } port1;
         struct {
             char  port[128];
             char  nav[16];
-            int   enable;
+            uint16_t enable; // bit pattern (bits mask for 16 different sentences) or 0 if disabled
         } port2;
     } nmea0183;
 

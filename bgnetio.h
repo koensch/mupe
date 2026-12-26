@@ -168,10 +168,10 @@ typedef struct {        // for the FRAME header we use a pointer and respect the
 
 // buffer size for sentence itself, nmea0183 allows up to 82 characters per sentence, including the starting $ and closing <CR> and <LF>.
 // note: for allocating buffers, add 1 for the NULL terminator
-#define BGNET_NMEA0183_SIZE            82
+#define BGNET_NMEA0183_SIZE             82
 // maximum number of sentences we allow (and are supported by PILOT)
 // number of supported sentences
-#define BGNET_NMEA0183_NOS              8
+#define BGNET_NMEA0183_NOS              16
 
 // maximum number of possible devices. B&G advises a maximum of around 20 devices on the same network. Because
 // for us it's much faster to use the address as the index to the device, we use 0xFF as the maximum

@@ -19,7 +19,7 @@
   },
   "nmea0183": {
     "comment": "Serial interface NMEA 0183 v1.5 (APA, APB, BWR, BWC, RMB, VTG, XTE) output to PILOT",
-    "port1": "/dev/ttyUSB1",
+    "port1": "/dev/ttyUSB0",
     "nav1": "",
     "port2": "/dev/ttyUSB0",
     "nav2": "",

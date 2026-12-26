@@ -4,6 +4,6 @@
 #include "config.h"
 
 void *nmea0183_thread(void *);
-char *bgnet_nmea0183_sentences(char *, unsigned char);
+char *bgnet_nmea0183_sentences(char *, uint16_t);
 
 #endif

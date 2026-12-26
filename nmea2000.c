@@ -107,6 +107,11 @@ typedef struct {
     uint8_t *cbr;          // structure holding record data (variable length)
 } CB;
 // dump CB (for diagnostic purposes)
+// bType: 0 = header only
+//        1 = header + records/data
+#define CB_DUMPTYPE_HEADERONLY      0
+#define CB_DUMPTYPE_HEADERANDDATA   1
+
 char *CB_dump(char *asciibuffer, size_t a, CB *cb, int bType) {
     CBR *pCBR;
     char szWork[2048], szData[128];
@@ -126,15 +131,17 @@ char *CB_dump(char *asciibuffer, size_t a, CB *cb, int bType) {
         strcat(asciibuffer, szWork);
 
         // print records optionally
-        if (bType > 0) {
-            snprintf(szWork, sizeof(szWork), "Index   Bytes    Timestamp    Data\n");
-            strcat(asciibuffer, szWork);
-            for (k=0; k<cb->defcount; k++) {
-                pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (k * cb->sizeofrec));
-                byte2ascii(szData, sizeof(szData), (unsigned char *)&pCBR->data, pCBR->size, BYTE2ASCII_SPACED);
-                snprintf(szWork, sizeof(szWork), "%lu    %lu    %lu    %s\n", k, pCBR->size, pCBR->timestamp, szData);
+        switch (bType) {
+            case CB_DUMPTYPE_HEADERANDDATA:
+                snprintf(szWork, sizeof(szWork), "Index   Bytes    Timestamp    Data\n");
                 strcat(asciibuffer, szWork);
-            }
+                for (k=0; k<cb->defcount; k++) {
+                    pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (k * cb->sizeofrec));
+                    byte2ascii(szData, sizeof(szData), (unsigned char *)&pCBR->data, pCBR->size, BYTE2ASCII_SPACED);
+                    snprintf(szWork, sizeof(szWork), "%lu    %lu    %lu    %s\n", k, pCBR->size, pCBR->timestamp, szData);
+                    strcat(asciibuffer, szWork);
+                }
+                break;
         }
     }
 
@@ -186,16 +193,17 @@ void CB_init(CB *cb) {
     }
 }
 // store a single record in the CB
-#define BGNET_CB_QUEUE       0
+#define CB_PUSHPOP_QUEUE       0
+#define CB_PUSHPOP_SPECIFIC    1
 size_t CB_push(CB *cb, uint8_t *rec, size_t s, size_t Type, time_t t) {
     CBR *pCBR;
     size_t r;
     switch (Type) {
-        case BGNET_CB_QUEUE:
+        case CB_PUSHPOP_QUEUE: // store in queue
             if (cb->count == cb->defcount) {
                 r = 0; // CB full, no data bytes stored
             } else {
-                cb->head = (cb->head + 1) % cb->defcount;    // increment head index (prior write)
+                cb->head = (cb->head+1) % cb->defcount;      // increment head index (prior write)
                 r = BGNET_MIN(cb->defsize, s);               // only store what fits
                 pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (cb->head * cb->sizeofrec));
                 pCBR->size = r;
@@ -204,7 +212,7 @@ size_t CB_push(CB *cb, uint8_t *rec, size_t s, size_t Type, time_t t) {
                 cb->count++;                                // increment use count
             }
             break;
-        default: // specific write, do not update counters or indexes
+        case CB_PUSHPOP_SPECIFIC: // store at specific index
             if ((Type > 0) & (Type <= cb->count)) {
                 r = BGNET_MIN(cb->defsize, s);               // only store what fits
                 pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (cb->head * cb->sizeofrec));
@@ -214,6 +222,9 @@ size_t CB_push(CB *cb, uint8_t *rec, size_t s, size_t Type, time_t t) {
             } else {
                 r = 0; // not withing record range
             }
+            break;
+        default:    // do nothing
+            break;
     }
     return(r); // bytes pushed - It is the user's reponsibility to check if all the bytes were actually stored
 }
@@ -222,7 +233,7 @@ size_t CB_pop(uint8_t *rec, size_t s, CB *cb, size_t Type) {
     CBR *pCBR;
     size_t i, r, p;
     switch (Type) {
-        case BGNET_CB_QUEUE:
+        case CB_PUSHPOP_QUEUE: // read from queue
             if (cb->count == 0) {
                 r = 0; // CB empty, no bytes retrieved
             } else {
@@ -247,7 +258,7 @@ size_t CB_pop(uint8_t *rec, size_t s, CB *cb, size_t Type) {
                 }
             }
             break;
-        default: // specific read, do not update counters or indexes
+        case CB_PUSHPOP_SPECIFIC: // read from specific index
             if ((Type > 0) & (Type <= cb->count)) {
                 // realise this could still be an empty record
                 pCBR = (CBR *)((unsigned long int)cb + cb->offsetrec + (Type * cb->sizeofrec));
@@ -258,6 +269,8 @@ size_t CB_pop(uint8_t *rec, size_t s, CB *cb, size_t Type) {
             } else {
                 r = 0; // not withing record range
             }
+            break;
+        default:
             break;
     }
     return(r); // bytes popped - It is the user's responsibility to check if the received bytes is correct
@@ -1473,16 +1486,18 @@ void *nmea2000_thread(void *arg)
         close(s);
         return NULL;
     } else {
+
+#ifdef CBTEST
         CB *cb1;
         cb1 = CB_alloc(1024, 16);
         CB_init(cb1);
         char ascbuf[2028];
-        //pCH = ascbuf;
         strcpy(ascbuf, "hello world");
-        CB_push(cb1, (uint8_t *)(ascbuf), strlen(ascbuf), pCtrl->BGNET.tTimestamp, BGNET_CB_QUEUE);
-        CB_dump(ascbuf, sizeof(ascbuf), cb1, 1);
+        CB_push(cb1, (uint8_t *)(ascbuf), strlen(ascbuf), pCtrl->BGNET.tTimestamp, CB_PUSHPOP_QUEUE);
+        CB_dump(ascbuf, sizeof(ascbuf), cb1, CB_DUMPTYPE_HEADERANDDATA);
         log_info("CB_dump: %s", &ascbuf);
-
+        CB_free(cb1);
+#endif
         log_info("CAN bus: listening on %s for NMEA2000 messages", &pCtrl->pCfg->nmea2000.can_interface[0]);
 
         // warning: there are different types of frames, the sort ones (can_frame) and the big ones (canfd_frame)
@@ -1556,7 +1571,6 @@ void *nmea2000_thread(void *arg)
             }
             usleep(MSEC10);
         }
-        CB_free(cb1);
     }
     close(s);
 

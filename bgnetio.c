@@ -1099,9 +1099,9 @@ int decode_channel_numeric(union CH *puCH) {
 char *decode_channel_string(char *pStr, union CH *puCH) {
     int iRawValue;
     double dRawValue;
-    int iValid; // 0= invalid DataType, set to "???"
+    int iValid; // 0= invalid/unsupported DataType, set to "???"
                 // 1= Numerical, convert RawValue byte sequence (with optional scaling)
-                // 2= ASCII, already set (text, timer, hex)
+                // 2= ASCII, already set (text, timer, hex, etc)
                 // 3= double, value in dRawValue, scaled
     unsigned int d;
     const double fDiv[4]    = { 1.0,   10.0,  100.0, 1000.0};
@@ -1202,12 +1202,13 @@ char *decode_channel_string(char *pStr, union CH *puCH) {
         case BGN_FMT_0D: // 4 bytes, 2 values 
             // this format specifier is only used by ANCHOR alarm limit setting relative to depth at that moment.
             // so we have 3 values to deal with!
-            // is only used for ANCHOR alarm limit, so we can do something specific, we output mm/ss/dd, where:
-            // mm= reference depth at the moment the alarm is set (current tide)
-            // ss= shallow limit (fall below current tide)
-            // dd= deep limit (rise above current tide)
+            // is only used for ANCHOR alarm limit, so we can do something specific, we output tt/ff/rr, where:
+            // tt= reference depth at the moment the alarm is set (current tide)
+            // ff= shallow limit (fall below current tide)
+            // rr= deep limit (rise above current tide)
             // in the display these values are rotated, but that does not work on the webpage
-            strcpy(pStr, "mm/ss/dd");
+            // for the time being, i only send this text; add the rotating values later.
+            strcpy(pStr, "tt/ff/rr");
             iValid = 2;
             break;
         case BGN_FMT_0F: // no data, but on/off state derived from FMT byte (0x0F=OFF or 0x1F=ON)
