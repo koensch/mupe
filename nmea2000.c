@@ -901,9 +901,6 @@ static void parse_pgn_60928(BGNET_CTRL *pCtrl, N2kMessage *M, N2KCTRL *N2KC) {
 
     CounterUp(&g_n2kdata.sys.j1939, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    uint32_t mc = 0, un = 0;
-    uint8_t dil, diu, df, dc, si, ig, aac;
-
     uint32_t raw_NAME_LO = le32toh(n2k_u32(M->data[0], M->data[1], M->data[2], M->data[3]));
     uint32_t raw_NAME_HI = le32toh(n2k_u32(M->data[4], M->data[5], M->data[6], M->data[7]));
 
@@ -924,18 +921,9 @@ static void parse_pgn_60928(BGNET_CTRL *pCtrl, N2kMessage *M, N2KCTRL *N2KC) {
             }
             break;
     }
-
-    unpack_J1939_NAME(raw_NAME_LO, &un, &mc);
-    unpack_J1939_OTHER(raw_NAME_HI, &dil, &diu, &df, &dc, &si, &ig, &aac);
-
-//#ifdef DEBUG
-    log_debug("N2K 60928: received NAME_LO= 0x%X, manufacturer code= %d, unique number= %d", raw_NAME_LO, mc, un);
-    log_debug("N2K 60928:          NAME_HI= 0x%X, dil= %d, diu= %d, df= %d, dc= %d, si= %d, ig= %d, aac= %d", raw_NAME_HI, dil, diu,df,dc,si, ig, aac);
-    uint32_t raw1 = pack_J1939_NAME(un, mc);
-    uint32_t raw2 = pack_J1939_OTHER(dil, diu, df, dc, si, ig, aac);
-    log_debug("N2K 60928: received raw1=    0x%X", raw1);
-    log_debug("N2K 60928:          raw2=    0x%X", raw2);
-//#endif
+#ifdef DEBUG
+    log_debug("N2K 60928: Address Claim");
+#endif
 }
 
 /* 126992 - System Time UTC
