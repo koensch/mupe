@@ -382,6 +382,65 @@ static uint32_t pack_can_id(uint8_t prio, uint32_t pgn, uint8_t src, uint8_t dst
            (uint32_t)src;
 }
 
+// === NMEA J1939 - address negotiation
+
+typedef struct {
+    struct {
+        int sock;
+    } S;
+    struct {
+        uint16_t address; // base address
+        uint16_t addressincrement; // address increment after conflict
+#define     N2K_J1939_ERROR     1
+#define     N2K_J1939_INIT      2
+#define     N2K_J1939_READY     3
+#define     N2K_J1939_SEND      4
+#define     N2K_J1939_ADDRESSUP 5
+        uint16_t negotiation_status; // address negotiation status
+        uint32_t now_ms; // timer
+        uint32_t NAME; // 
+    } J1939;
+} N2KCTRL;
+
+// pack and unpack the NAME register of the J1939 handshake
+// unique number (21 bits, 0-20, 0-2097151 or 0x000000-0x1FFFFF)
+// manufacturers code, lookup table (11 bits, 21-31, 0-2047 or 0x00-0x7FF)
+// the packed value is meant to be in the byte order as used in the NMEA 2000 network
+
+// NOTE: here we pack/unpack a 4 byte (32bit) register that we interpret as a integer. We expect that
+// the RAW value is 'normalized' for Endianess where it was read from the protocol.
+static uint32_t pack_J1939_NAME(uint32_t un, uint32_t mc) {
+    return (((un) & 0x001FFFFF) | (((mc) & 0x000007FF) << 21));
+}
+static void unpack_J1939_NAME(uint32_t name, uint32_t *un, uint32_t *mc) {
+    *un = ((name) & 0x001FFFFF);
+    *mc = ((name >> 21) & 0x000007FF);
+}
+// NOTE here we pack/unpack a 4 byte (32bits) registers as individual bytes. We do not interpret this as
+// an interger. There would be no need to normilize this register for Endianess, but to keep things consequent with the
+// other routine we also expect normalization for Endianess.
+static uint32_t pack_J1939_OTHER(uint8_t dil, uint8_t diu, uint8_t df, uint8_t dc, uint8_t si, uint8_t ig, uint8_t aac) {
+    uint8_t b7 = ((si & 0x0F) << 4) | ((ig & 0x07) << 1) | (aac & 0x01);    // system instance, industry group, arbitraty address capable
+    uint8_t b6 = (0x80 | (dc & 0x7F));                                      // spare (bit 0) & device class (bit 1-7, 25= Internetwork device, 60= Navigation, 127= not in list)
+    uint8_t b5 = df;                                                        // device function (0-252, lookup table, 130= PC gateway, 133= NMEA 2000 to Serial Gateway, etc)
+    uint8_t b4 = ((dil & 0x07) << 5) | (diu & 0x1F);                        // device instance/lower (0-7), device instance/upper (0-31)
+    return( (((uint32_t)b7) << 24) | (((uint32_t)b6) << 16) | (((uint32_t)b5) << 8) | ((uint32_t)b4) );
+}
+static void unpack_J1939_OTHER(uint32_t raw, uint8_t *dil, uint8_t *diu, uint8_t *df, uint8_t *dc, uint8_t *si, uint8_t *ig, uint8_t *aac) {
+    uint8_t b7 = (raw >> 24) & 0xFF;
+    uint8_t b6 = (raw >> 16) & 0xFF;
+    uint8_t b5 = (raw >> 8) & 0xFF;
+    uint8_t b4 = raw & 0xFF;
+
+    *dil = (b4 >> 5) & 0x07;
+    *diu = b4 & 0x1F;
+    *df = b5 & 0xFF;
+    *dc = b6 & 0x7F;
+    *si = (b7 >> 4) & 0x0F;
+    *ig = (b7 >> 1) & 0x07;
+    *aac = b7 & 0x01;
+}
+
 // === NMEA DEBUG - dump frame for diagnostic purposes
 
 char *can_msgdump(char *asciibuffer, size_t a, struct can_frame *f, size_t n) {
@@ -675,7 +734,7 @@ bool n2k_is_fast_packet_pgn(uint32_t pgn) {
             case 129039: // AIS Class B Position Report
             case 129040: // AIS Class B Extended Position Report
             case 129041: // AIS Aids to Navigation (AtoN) Report
-            case 129044: // Datum
+            case 129044: // Datumvoid unpack_J1939_NAME(uint32_t name, uint32_t *mc, uint32_t *un) {
             case 129045: // User Datum
             case 129284: // Navigation Data
             case 129285: // Navigation - Route/WP Information
@@ -830,6 +889,54 @@ char *n2k_msgdump(char *asciibuffer, size_t a, N2kMessage *M) {
 }
 
 //============================== PGN handling
+/* 60928 - Address Claim
+ * byte 0-3     uint32  NAME            unique number (21 bits), manufacturer code (11 bits)
+ * byte 4       uint8   Device Info     Instance Lower (3 bits, 0-7), Instance Upper (5 bits, 0-31)
+ * byte 5       uint8   Device Function Specific Device Function (130= PC gateway)
+ * byte 6       uint8   Device Class    reserved (bit 0, always 0), Device Class (bit 1-7, 25= internetwork, 60= navigation)
+ * byte 7       uint8   Industry Group  System Instance ID (4 bits, 0-13, 0xE= error, 0xF= N/A), Industry Group (3 bits, 4= Marine Industry, 0= Glabal). Arbatryrt Address Control (1 bit, 0= No, 1= Yes)       
+ */
+static void parse_pgn_60928(BGNET_CTRL *pCtrl, N2kMessage *M, N2KCTRL *N2KC) {
+    CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
+    CounterUp(&g_n2kdata.sys.j1939, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+
+    uint32_t mc = 0, un = 0;
+    uint8_t dil, diu, df, dc, si, ig, aac;
+
+    uint32_t raw_NAME_LO = le32toh(n2k_u32(M->data[0], M->data[1], M->data[2], M->data[3]));
+    uint32_t raw_NAME_HI = le32toh(n2k_u32(M->data[4], M->data[5], M->data[6], M->data[7]));
+
+    switch (N2KC->J1939.negotiation_status) {
+        case N2K_J1939_SEND:
+            // we received a 60928 while negotiating an address, mus be a conflict and another device defending it's own address
+            if (raw_NAME_LO == N2KC->J1939.NAME) {
+                // someone send us a PGN 60928 to defend it's address. We have to go up
+                N2KC->J1939.negotiation_status = N2K_J1939_ADDRESSUP;
+            }
+            break;
+        default:
+            // we receive a 60928 out of the blue. Some device is claiming a address, check if it duplicates ours
+            if (raw_NAME_LO == N2KC->J1939.NAME) {
+                // someone it trying to use our address; send a 60928 to defend our address
+            } else {
+                // no conflict, let it go
+            }
+            break;
+    }
+
+    unpack_J1939_NAME(raw_NAME_LO, &un, &mc);
+    unpack_J1939_OTHER(raw_NAME_HI, &dil, &diu, &df, &dc, &si, &ig, &aac);
+
+//#ifdef DEBUG
+    log_debug("N2K 60928: received NAME_LO= 0x%X, manufacturer code= %d, unique number= %d", raw_NAME_LO, mc, un);
+    log_debug("N2K 60928:          NAME_HI= 0x%X, dil= %d, diu= %d, df= %d, dc= %d, si= %d, ig= %d, aac= %d", raw_NAME_HI, dil, diu,df,dc,si, ig, aac);
+    uint32_t raw1 = pack_J1939_NAME(un, mc);
+    uint32_t raw2 = pack_J1939_OTHER(dil, diu, df, dc, si, ig, aac);
+    log_debug("N2K 60928: received raw1=    0x%X", raw1);
+    log_debug("N2K 60928:          raw2=    0x%X", raw2);
+//#endif
+}
 
 /* 126992 - System Time UTC
  * byte 0       uint8   Sequence ID     to sync with other fast data (0xFF= not used)
@@ -888,10 +995,10 @@ static void parse_pgn_126993(BGNET_CTRL *pCtrl) {
 static void parse_pgn_127245(BGNET_CTRL *pCtrl, N2kMessage *M) {
     CounterUp(&g_n2kdata.sys.pgn, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
 
-    int16_t order_raw = (int16_t)ntohs(n2k_u16(M->data[3], M->data[2]));
+    int16_t order_raw = (int16_t)le16toh(n2k_u16(M->data[2], M->data[3]));
     double order_rad  = order_raw * 1e-4;  /* devide by 1000 to get rads */
 
-    int16_t rudder_raw = (int16_t)ntohs(n2k_u16(M->data[5], M->data[4]));
+    int16_t rudder_raw = (int16_t)le16toh(n2k_u16(M->data[4], M->data[5]));
     double rudder_rad  = rudder_raw * 1e-4;  /* devide by 1000 to get rads */
 
     if (order_raw == 0x7FFF) {
@@ -1452,6 +1559,103 @@ static void parse_pgn_130316(BGNET_CTRL *pCtrl, N2kMessage *M) {
     }
 }
 
+N2KCTRL   n2kctrl;
+
+void n2k_address_init(N2KCTRL *N2KC) {
+    N2KC->J1939.address = 57; // preferred address
+    N2KC->J1939.addressincrement = 0;
+    N2KC->J1939.negotiation_status = N2K_J1939_INIT;
+    N2KC->J1939.now_ms = 0;
+}
+
+// this callback function is used to send each frame to the CANbus
+bool n2k_write_frame(struct can_frame *frame) {
+    bool r = false;
+    if (frame == NULL) {
+        // return false
+    } else {
+        //int w = write(can_socket, frame, sizeof(*frame));
+        //r = (w == frame->len);
+    }
+    return(r); // true= everything was written, false= otherwise
+}
+
+bool n2k_address_negotiation(BGNET_CTRL *pCtrl, N2KCTRL *N2KC, uint32_t now_ms) {
+    bool r = false;
+    uint32_t uniquenumber, manufacturercode, raw;
+    uint8_t dil, diu, df, dc, si, ig, aac;
+    N2kMessage NMEA2000_Tx;
+    switch(N2KC->J1939.negotiation_status) {
+        case N2K_J1939_ERROR:
+            // upon error we park the handshake here
+            break;
+        case N2K_J1939_INIT:
+            // create and send 'address claim' (PGN 60928)
+            NMEA2000_Tx.pgn = 60928;
+            NMEA2000_Tx.source = N2KC->J1939.address + N2KC->J1939.addressincrement;
+            NMEA2000_Tx.destination = 0xFF; // broadcast
+            NMEA2000_Tx.priority = 6;
+
+            uniquenumber = 1957; // number must be unique (in combination with the manufacturer code)
+            manufacturercode = 2047; // 2047= Not in list, 135= Airmar, 144= Mercury, 174= Volvo Penta, 229= Garmin, 381= B&G, 1851= Raymarine, 1855= Furuno)
+            N2KC->J1939.NAME = pack_J1939_NAME(uniquenumber, manufacturercode);
+            memcpy(&NMEA2000_Tx.data[0], &N2KC->J1939.NAME, sizeof(N2KC->J1939.NAME));  // bytes 0-3 (4 bytes)
+
+            dil = 7;
+            diu = 31;
+            df = 255;
+            dc = 127;
+            si = 13;
+            ig = 7; // 0-7 0=Global, 3= Construction, 4= Marine Industry, 5=Industrial
+            aac = 1;
+            raw = pack_J1939_OTHER(dil, diu, df, dc, si, ig, aac);
+            memcpy(&NMEA2000_Tx.data[4], &raw, sizeof(raw));  // bytes 4-7 (4 bytes)
+
+            NMEA2000_Tx.length = 8; // bytes 0-7, 8 bytes data
+
+            // send the NMEA2000 message, wait (at least 250msec) for other stations to respond
+            // no conflic -> no reply, safe to use address
+            // conflict -> compare NAME payload (manufacturer code, unique number, deviceclass, etc) 64 bit, lower number wins
+            //          - existing system has lower NAME, transmits PGN 60928 with that source address to defend it's existing claim;
+            //            the newcomer must pick another address and try again
+            //          - existing system has higher NAME, starts PGN 60928 adress negotiations with a new address
+            //          - if the loser of the address is not self-configurable (aac is 0), it transmits a PGN 60928 with adrress 0xFE (can not claim
+            //            source address) and stops transmitting. 
+
+            if (n2k_send_message(&NMEA2000_Tx, n2k_write_frame)) {
+                // set timeout for stations to respons
+                N2KC->J1939.now_ms = now_ms;
+                // reset j1939 receive counter
+                CounterInit(&g_n2kdata.sys.j1939, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
+                N2KC->J1939.negotiation_status = N2K_J1939_SEND;
+            } else {
+                log_error("could not send J1939 handshake");
+                N2KC->J1939.negotiation_status = N2K_J1939_ERROR; // exit procedure
+            }
+            break;
+        case N2K_J1939_SEND:
+            // wait for expiration
+            if ((now_ms - N2KC->J1939.now_ms) > 1000) {
+                if (g_n2kdata.sys.j1939.iCounter == 0) {
+                    // no PGN 60928 was received, no objection to use this address
+                } else {
+                    // PGN 60928
+                }
+
+            } else {
+                // give all stations some time to reply. 
+            }
+            break;
+        case N2K_J1939_READY:
+            r = true;
+            break;
+        default:
+            // do nothing
+            break;        
+    }
+    return(r);
+}
+
 // ========================================== worker thread
 
 void *nmea2000_thread(void *arg)
@@ -1461,8 +1665,8 @@ void *nmea2000_thread(void *arg)
     struct ifreq ifr;
 
     // we read the CAN bus non-blocking
-    int s = socket(PF_CAN, SOCK_RAW | SOCK_NONBLOCK, CAN_RAW);
-    if (s < 0) {
+    int sock = socket(PF_CAN, SOCK_RAW | SOCK_NONBLOCK, CAN_RAW);
+    if (sock < 0) {
         log_error("CAN socket: %s", strerror(errno));
         return NULL;
     }
@@ -1470,9 +1674,9 @@ void *nmea2000_thread(void *arg)
     // clear read buffer, initialize with configured device/interface and open it
     memset(&ifr, 0, sizeof(ifr));
     snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", &pCtrl->pCfg->nmea2000.can_interface[0]);
-    if (ioctl(s, SIOCGIFINDEX, &ifr) < 0) {
+    if (ioctl(sock, SIOCGIFINDEX, &ifr) < 0) {
         log_error("CAN ioctl: %s", strerror(errno));
-        close(s);
+        close(sock);
         return NULL;
     }
 
@@ -1481,9 +1685,9 @@ void *nmea2000_thread(void *arg)
     addr.can_family  = AF_CAN;
     addr.can_ifindex = ifr.ifr_ifindex;
 
-    if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         log_error("CAN bind: %s", strerror(errno));
-        close(s);
+        close(sock);
         return NULL;
     } else {
 
@@ -1506,6 +1710,8 @@ void *nmea2000_thread(void *arg)
 
         N2kMessage NMEA2000_Rx;
 
+        n2k_address_init(&n2kctrl);
+
         uint32_t now_ms;
         struct timespec tTS;
 
@@ -1520,7 +1726,7 @@ void *nmea2000_thread(void *arg)
              now_ms = (tTS.tv_sec * 1e3) + (tTS.tv_nsec * 1e-6);  // go from seconds to msec (*1000) and from nanoseconds to msec (*1/1000000)
 
             // read from CANbus
-            int n = read(s, &can_frame, sizeof(can_frame));
+            int n = read(sock, &can_frame, sizeof(can_frame));
             if (n < 0) {
                 switch (errno) {
                     case EINTR:
@@ -1545,6 +1751,7 @@ void *nmea2000_thread(void *arg)
                             // NMEA2000 message received (single frame or multi-frame complete)
                             CounterUp(&g_n2kdata.sys.nmea2000, pCtrl->BGNET.SERVICE.SystemTime.value.tTime);
                             switch(NMEA2000_Rx.pgn) {
+                                case 60928: parse_pgn_60928(pCtrl, &NMEA2000_Rx, &n2kctrl); break;   // J1939 address negotiation
                                 case 126992: parse_pgn_126992(pCtrl, &NMEA2000_Rx); break;   // system time
                                 case 126993: parse_pgn_126993(pCtrl); break;                 // heartbeat, no data
                                 case 127245: parse_pgn_127245(pCtrl, &NMEA2000_Rx); break;   // Rudder position and Commands
@@ -1562,17 +1769,22 @@ void *nmea2000_thread(void *arg)
                                 default: log_error("NMEA2000: NMEA Frame not handled, PGN %d", NMEA2000_Rx.pgn); break;
                             }
                         } else {
-                            // CAN frame received, No NMEA 2000 message ready for processinf
+                            // CAN frame received, No NMEA 2000 message ready for processing
                         }
                     }
                 } else {
-                    // no data received from device
+                    // no data received from device , time to write (if anything waiting)
+                    if (n2k_address_negotiation(pCtrl, &n2kctrl, now_ms)) {
+                        // address negotiation complete. If anything waiting, send it
+                    } else {
+                        // address negotiation not complete yet. Wait for negotiations to finish
+                    }
                 }
             }
             usleep(MSEC10);
         }
     }
-    close(s);
+    close(sock);
 
     log_info("NMEA2000: thread exiting");
     return NULL;

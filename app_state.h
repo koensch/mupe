@@ -184,6 +184,7 @@ typedef struct {
     BGNET_COUNT heartbeat;
     BGNET_COUNT nmea2000; // total nmea2000 messages received
     BGNET_COUNT pgn; // supported pgn's received
+    BGNET_COUNT j1939; // address negotiation pgn received
 } NMEA2K_SYSTEM;
 typedef struct {
     NMEA2K_VALUE lat;

@@ -65,9 +65,11 @@ void app_state_init(void)
     memset(&g_n2kdata, 0, sizeof(g_n2kdata));
 
     // initialize every individual data item
+    
     CounterInit(&g_n2kdata.sys.heartbeat, t);
     CounterInit(&g_n2kdata.sys.nmea2000, t);
     CounterInit(&g_n2kdata.sys.pgn, t);
+    CounterInit(&g_n2kdata.sys.j1939, t);
 
     NMEAinit(&g_n2kdata.pos.lat, t);
     NMEAinit(&g_n2kdata.pos.lon, t);
