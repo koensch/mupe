@@ -906,7 +906,7 @@ static void parse_pgn_60928(BGNET_CTRL *pCtrl, N2kMessage *M, N2KCTRL *N2KC) {
 
     switch (N2KC->J1939.negotiation_status) {
         case N2K_J1939_SEND:
-            // we received a 60928 while negotiating an address, mus be a conflict and another device defending it's own address
+            // we received a 60928 while negotiating an address, must be a conflict and another device defending it's own address
             if (raw_NAME_LO == N2KC->J1939.NAME) {
                 // someone send us a PGN 60928 to defend it's address. We have to go up
                 N2KC->J1939.negotiation_status = N2K_J1939_ADDRESSUP;
@@ -921,9 +921,15 @@ static void parse_pgn_60928(BGNET_CTRL *pCtrl, N2kMessage *M, N2KCTRL *N2KC) {
             }
             break;
     }
-#ifdef DEBUG
+//#ifdef DEBUG
+    uint32_t mc = 0, un = 0;
+    uint8_t dil, diu, df, dc, si, ig, aac;
+    unpack_J1939_NAME(raw_NAME_LO, &un, &mc);
+    unpack_J1939_OTHER(raw_NAME_HI, &dil, &diu, &df, &dc, &si, &ig, &aac);
     log_debug("N2K 60928: Address Claim");
-#endif
+    log_debug("N2K 60928:          NAME_LO= 0x%X, manufacturer code= %d, unique number= %d", raw_NAME_LO, mc, un);
+    log_debug("N2K 60928:          NAME_HI= 0x%X, dil= %d, diu= %d, df= %d, dc= %d, si= %d, ig= %d, aac= %d", raw_NAME_HI, dil, diu,df,dc,si, ig, aac);
+//#endif
 }
 
 /* 126992 - System Time UTC
@@ -1587,16 +1593,17 @@ bool n2k_address_negotiation(BGNET_CTRL *pCtrl, N2KCTRL *N2KC, uint32_t now_ms) 
             uniquenumber = 1957; // number must be unique (in combination with the manufacturer code)
             manufacturercode = 2047; // 2047= Not in list, 135= Airmar, 144= Mercury, 174= Volvo Penta, 229= Garmin, 381= B&G, 1851= Raymarine, 1855= Furuno)
             N2KC->J1939.NAME = pack_J1939_NAME(uniquenumber, manufacturercode);
-            memcpy(&NMEA2000_Tx.data[0], &N2KC->J1939.NAME, sizeof(N2KC->J1939.NAME));  // bytes 0-3 (4 bytes)
+            raw = htole32(N2KC->J1939.NAME);
+            memcpy(&NMEA2000_Tx.data[0], &raw, sizeof(N2KC->J1939.NAME));  // bytes 0-3 (4 bytes)
 
             dil = 7;
             diu = 31;
             df = 255;
             dc = 127;
             si = 13;
-            ig = 7; // 0-7 0=Global, 3= Construction, 4= Marine Industry, 5=Industrial
-            aac = 1;
-            raw = pack_J1939_OTHER(dil, diu, df, dc, si, ig, aac);
+            ig = 4;
+            aac = 0;
+            raw = htole32(pack_J1939_OTHER(dil, diu, df, dc, si, ig, aac));
             memcpy(&NMEA2000_Tx.data[4], &raw, sizeof(raw));  // bytes 4-7 (4 bytes)
 
             NMEA2000_Tx.length = 8; // bytes 0-7, 8 bytes data
